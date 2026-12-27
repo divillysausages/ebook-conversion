@@ -73,7 +73,6 @@
 <style>
   .field {
     grid-column: 1 / -1;
-    margin-bottom: 1.1em;
   }
 
   .half {

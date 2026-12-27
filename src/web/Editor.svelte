@@ -31,7 +31,7 @@
 </script>
 
 {#snippet list(settings: Setting[])}
-  <div class="fields">{#each settings as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}</div>
+  {#if settings.length}<div class="fields">{#each settings as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}</div>{/if}
 {/snippet}
 
 {#snippet fields(settings: Setting[])}
@@ -198,9 +198,10 @@
 
   .fields {
     align-items: end;
-    column-gap: 1em;
     display: grid;
+    gap: 1.1em 1em;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 1.1em;
   }
 
   .settings {
