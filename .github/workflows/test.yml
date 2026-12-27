@@ -23,7 +23,8 @@ jobs:
       - run: npm test
         env:
           EPUBS: epubs
-      - name: The official EPUBCheck, on every EPUB the tests made
+      - run: node src/cli/cli.ts sample --epub --out epubs
+      - name: The official EPUBCheck, on the sample book and every EPUB the tests made
         run: |
           curl --fail --silent --location --output epubcheck.zip https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
           unzip -q epubcheck.zip

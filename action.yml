@@ -37,7 +37,7 @@ runs:
           git init --quiet "$path"
           cd "$path"
           git lfs install --local
-          git remote add origin "$GITHUB_SERVER_URL/$REPOSITORY"
+          git config remote.origin.url "$GITHUB_SERVER_URL/$REPOSITORY"
           git fetch --quiet --depth 1 origin "$REF"
           git checkout --quiet --force FETCH_HEAD
         fi
@@ -67,7 +67,7 @@ runs:
         TAG: ${{ inputs.tag }}
       run: |
         title="$(basename "$FILES"/*.epub .epub), $(date -u '+%-d %B %Y')"
-        name=$(basename "$(realpath "$FOLDER")" | tr -cs '[:alnum:]\n' '-' | sed 's/^-//; s/-$//')
+        name=$(basename "$(realpath "$FOLDER")" | iconv -f utf-8 -t ascii//TRANSLIT | tr -cs '[:alnum:]\n' '-' | sed 's/^-//; s/-$//')
         tag=${TAG:-${name:-book}-$(date -u +%Y-%m-%d)-$GITHUB_RUN_NUMBER}
         if gh release view "$tag" > /dev/null 2>&1; then
           gh release upload "$tag" "$FILES"/* --clobber
