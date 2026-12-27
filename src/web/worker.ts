@@ -5,6 +5,7 @@ import type { Files, Source } from '../core/files.ts'
 import { createConverter } from '../core/index.ts'
 import { placementOf, type Book } from '../core/read.ts'
 import type { BookFile, Kind, Placement, Settings } from '../core/settings.ts'
+import { NO_DOWNLOAD } from './engines.ts'
 import pandoc from './engines/pandoc.bin?url'
 import typst from './engines/typst.bin?url'
 
@@ -34,7 +35,7 @@ async function stored(url: string): Promise<Blob | undefined> {
 
 async function fetchOrExplain(url: string): Promise<Response> {
   const response = await fetch(url).catch(() => undefined)
-  if (!response?.ok) throw new Error('A download didn\'t work. Check your internet connection, and try again.')
+  if (!response?.ok) throw new Error(NO_DOWNLOAD)
   return response
 }
 

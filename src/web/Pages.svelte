@@ -1,10 +1,26 @@
+<script module lang="ts">
+  import { getDocument, PDFWorker, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
+  import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
+  import { NO_DOWNLOAD } from './engines.ts'
+  import { studio } from './studio.svelte.ts'
+
+  let shared: PDFWorker | undefined
+
+  /** The same one for every change. PDF.js would download it again each time, which fails without a connection. */
+  function pdfWorker(): PDFWorker {
+    if (shared) return shared
+    const port = new Worker(workerUrl, { type: 'module' })
+    port.addEventListener('error', () => {
+      shared = undefined
+      studio.error = NO_DOWNLOAD
+    })
+    return shared = PDFWorker.create({ port })
+  }
+</script>
+
 <script lang="ts">
   // Shows the pages of the finished PDF, two at a time if there's room, the way they face each other in print
-  import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
-  import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
   import { untrack } from 'svelte'
-
-  GlobalWorkerOptions.workerSrc = workerUrl
 
   const { bytes, start }: { bytes: Uint8Array<ArrayBuffer>, start: number } = $props()
   let width = $state(0)
@@ -25,7 +41,7 @@
   const visible = $derived(numbers.filter(n => n !== undefined))
 
   $effect(() => {
-    const task = getDocument({ data: bytes.slice() })
+    const task = getDocument({ data: bytes.slice(), worker: pdfWorker() })
     let cancelled = false
     void task.promise.then(async next => {
       const [first, entries] = await Promise.all([next.getPage(1), readOutline(next)])

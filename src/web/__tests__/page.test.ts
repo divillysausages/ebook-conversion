@@ -144,6 +144,17 @@ suite('The page', () => {
     await updated()
   })
 
+  test('keeps showing your changes without a connection', async () => {
+    const boat = page.getByLabel('Go to', { exact: true }).locator('option', { hasText: 'The Boat' })
+    await browser.setOffline(true)
+    await page.locator('ol .name', { hasText: 'The Boat' }).click()
+    await click('Leave out')
+    await boat.waitFor({ state: 'detached' })
+    await click('Put back')
+    await boat.waitFor({ state: 'attached' })
+    await browser.setOffline(false)
+  })
+
   test('the Back button goes to the list of books, and Forward returns', async () => {
     await page.goBack()
     await page.getByText('Your books').waitFor()
