@@ -2,9 +2,10 @@
 import { readFile } from 'node:fs/promises'
 import v8 from 'node:v8'
 import type { Host } from '../core/index.ts'
+import { runsPandoc } from '../core/supported.ts'
 
-// Pandoc's build uses WebAssembly's new exceptions. Node 24 has them, but doesn't turn them on before 24.15.
-v8.setFlagsFromString('--experimental-wasm-exnref')
+// The first versions of Node 24 have what Pandoc needs, but don't turn it on
+if (!runsPandoc()) v8.setFlagsFromString('--experimental-wasm-exnref')
 
 const compile = async (name: string) => WebAssembly.compile(await readFile(new URL(import.meta.resolve(name))))
 

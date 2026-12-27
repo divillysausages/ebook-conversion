@@ -1,0 +1,7 @@
+/** Pandoc's build uses WebAssembly's new exceptions. This asks the browser, or Node, if it understands the smallest program that has them. */
+export const runsPandoc = () => typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([
+  0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // A module
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // One type: a function without parameters or results
+  0x03, 0x02, 0x01, 0x00, // One function of that type
+  0x0A, 0x08, 0x01, 0x06, 0x00, 0x1F, 0x40, 0x00, 0x0B, 0x0B, // Its code: an empty try_table
+]))
