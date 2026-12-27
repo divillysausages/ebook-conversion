@@ -75,14 +75,13 @@ export const TEMPLATE = String.raw`
 
 // Images are blank until everything is in its place, and the marks have told drawings.ts how large each of them is.
 #let blank = arguments(bytes((255,)), format: (encoding: "luma8", width: 1, height: 1))
-#let draw(path, width, height, alt: none) = {
-  mark("image", (path, width / 1pt, height / 1pt))
+#let draw(path, width, height, alt: none, own-size: false) = {
+  mark("image", (path, width / 1pt, height / 1pt, own-size))
   image(..files.at(path, default: blank), width: width, height: height, alt: alt, fit: "stretch")
 }
 
-// Typst only has to measure drawings (SVG). Anything else gets a point for each pixel, which is known without unpacking
-// the whole image. The resolution in its file doesn't count, so that the same image always has the same size.
-#let natural(path) = if path in sizes { let (width, height) = sizes.at(path); (width: width * 1pt, height: height * 1pt) } else { measure(image(path)) }
+// Typst only has to measure drawings (SVG). The size of anything else is known without unpacking the whole image.
+#let natural(path) = if path in sizes { let (width, height, dpi) = sizes.at(path); (width: width * 72pt / dpi, height: height * 72pt / dpi, dpi: dpi) } else { (..measure(image(path)), dpi: 72) }
 
 // Fills the space, unless that would cut off more than a sliver of the image.
 #let filling(path, width, height, alt) = context {
@@ -129,12 +128,13 @@ export const TEMPLATE = String.raw`
 
 #let picture(id, path, width: auto, alt: none, caption: none) = context {
   let natural = natural(path)
-  // Without a width from the author, an image prints at 150 dots per inch
-  let wanted = if width == auto { calc.min(text-width, natural.width * 72 / 150) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
+  // Without a width in the text, an image has the size that's set in its file, but with at least 150 dots per inch
+  let own = natural.width * calc.min(150, natural.dpi) / 150
+  let wanted = if width == auto { calc.min(text-width, own) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
   let label = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
   let room = lines(tune.at(id, default: (:)).at("rows", default: s.lines * 2 / 3)) - measure(label, width: text-width).height
   let wanted = calc.min(wanted, room * (natural.width / natural.height))
-  let body = align(center, { draw(path, wanted, wanted * (natural.height / natural.width), alt: alt); label })
+  let body = align(center, { draw(path, wanted, wanted * (natural.height / natural.width), alt: alt, own-size: width == auto and wanted == own); label })
   let body = block(width: 100%, height: whole-lines(measure(body, width: text-width).height), breakable: false, align(horizon, body) + mark-end("picture", id))
   if floating.contains(id) { place(top, float: true, clearance: leading + step, body) }
   else { block(above: leading + step, below: leading + step, body) }

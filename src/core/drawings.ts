@@ -10,18 +10,22 @@ export const PRINT_DPI = 300
 /** An image as the author made it. `path` is where it is in their folder. */
 export interface Original { path: string, bytes: Uint8Array }
 
-/** An image and the size it's drawn at, in points. */
-export interface Placed extends Original { size: [width: number, height: number] }
+/** An image and the size it's drawn at, in points. If that's its own size, one with more pixels would be larger. */
+export interface Placed extends Original { size: [width: number, height: number], ownSize: boolean }
 
 export type Drawings = ReturnType<typeof createDrawings>
 
 /** The originals are by the path they have for Typst. */
 export function createDrawings(typst: Typst, images: Images, originals: Map<string, Original>) {
   const drawings = new Map<string, Drawing>()
-  const sizes: Record<string, [width: number, height: number]> = {}
+  const sizes: Record<string, [width: number, height: number, dpi: number]> = {}
   for (const [path, { bytes }] of originals) {
-    if (path.endsWith('.svg')) drawings.set(path, { bytes }) // These are light, and Typst measures them itself
-    else sizes[path] = inspect(bytes).pixels
+    if (path.endsWith('.svg')) {
+      drawings.set(path, { bytes }) // These are light, and Typst measures them itself
+      continue
+    }
+    const { pixels, dpi } = inspect(bytes)
+    sizes[path] = [...pixels, dpi]
   }
 
   /** What to give Typst's `image` for each of them, and the files that needs. */
@@ -52,8 +56,8 @@ export function createDrawings(typst: Typst, images: Images, originals: Map<stri
       const placed = new Map<string, Placed>()
       for (const { kind, data } of marks) {
         if (kind !== 'image') continue
-        const [path, width, height] = data as [string, number, number]
-        if (path in sizes && width > (placed.get(path)?.size[0] ?? 0)) placed.set(path, { ...originals.get(path)!, size: [width, height] })
+        const [path, width, height, ownSize] = data as [string, number, number, boolean]
+        if (path in sizes && width > (placed.get(path)?.size[0] ?? 0)) placed.set(path, { ...originals.get(path)!, size: [width, height], ownSize })
       }
       for (const [path, { bytes, size }] of placed) drawings.set(path, await images.fit(bytes, ...size, dpi, print))
       return [...placed.values()]
@@ -79,8 +83,11 @@ export const dots = (size: Placed['size']) => size.map(side => Math.ceil(side / 
  * 300. `room` is the space they should fill, if that isn't the size they're drawn at.
  */
 export function tooSmall(images: Placed[], room?: Placed['size']): string[] {
-  const small = images.map(({ path, bytes, size }) => ({ path, size, dpi: Math.round(inspect(bytes).pixels[0] / size[0] * 72) })).filter(({ dpi }) => dpi < PRINT_DPI * 0.95)
+  const small = images.map(image => ({ ...image, dpi: Math.round(inspect(image.bytes).pixels[0] / image.size[0] * 72) })).filter(({ dpi }) => dpi < PRINT_DPI * 0.95)
   if (!small.length) return []
-  const list = small.map(({ path, size, dpi }) => `${path} (${dpi} DPI, should be ${dots(room ?? size).join(' × ')} pixels)`)
+  const list = small.map(({ path, size, ownSize, dpi }) => {
+    const keepSize = ownSize ? `, with ${PRINT_DPI} DPI in the file or {width=${Number((size[0] / 72).toFixed(2))}in} in the text` : ''
+    return `${path} (${dpi} DPI, should be ${dots(room ?? size).join(' × ')} pixels${keepSize})`
+  })
   return [`Images look their best in print from ${PRINT_DPI} DPI. At their size on the page, ${small.length > 1 ? 'these have' : 'this one has'} fewer: ${list.join(', ')}.`]
 }

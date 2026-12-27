@@ -23,22 +23,31 @@ async function drawJpeg(width: number, height: number): Promise<Uint8Array> {
   return new Uint8Array(await encodeJpeg({ data, width, height } as ImageData, { quality: 95 }))
 }
 
-/** What a camera notes down: which way it was held, and how many dots there are in an inch. */
-function exif(turn: number, dpi: number): Buffer {
-  const data = Buffer.alloc(58)
-  data.write('II*\0\x08\0\0\0\x03\0', 'latin1')
-  const entries = [[0x112, 3, turn], [0x11A, 5, 50], [0x11B, 5, 50]] as const
+/** What a camera notes down: which way it was held, and how many dots there are in an inch (2) or a centimetre (3). */
+function exif(turn: number, dots: number, unit = 2): Buffer {
+  const data = Buffer.alloc(70)
+  data.write('II*\0\x08\0\0\0\x04\0', 'latin1')
+  const entries = [[0x112, 3, turn], [0x11A, 5, 62], [0x11B, 5, 62], [0x128, 3, unit]] as const
   entries.forEach(([number, type, value], i) => {
     data.writeUInt16LE(number, 10 + 12 * i)
     data.writeUInt16LE(type, 12 + 12 * i)
     data.writeUInt32LE(1, 14 + 12 * i)
     data.writeUInt32LE(value, 18 + 12 * i)
   })
-  data.writeUInt32LE(dpi, 50)
-  data.writeUInt32LE(1, 54)
+  data.writeUInt32LE(dots, 62)
+  data.writeUInt32LE(1, 66)
   return data
 }
-const withExif = (jpeg: Uint8Array, turn: number, dpi: number) => new Uint8Array(Buffer.concat([jpeg.subarray(0, 2), Buffer.from('\xFF\xE1\0\x42Exif\0\0', 'latin1'), exif(turn, dpi), jpeg.subarray(2)]))
+const withExif = (jpeg: Uint8Array, ...notes: Parameters<typeof exif>) => new Uint8Array(Buffer.concat([jpeg.subarray(0, 2), Buffer.from('\xFF\xE1\0\x4EExif\0\0', 'latin1'), exif(...notes), jpeg.subarray(2)]))
+
+/** Where most programs put the resolution of a JPEG: how many dots there are in an inch (1) or a centimetre (2). */
+function withDots(jpeg: Uint8Array, dots: number, unit: number): Uint8Array {
+  const file = Buffer.from(jpeg)
+  assert.equal(file.toString('latin1', 6, 10), 'JFIF')
+  file[13] = unit
+  for (const at of [14, 16]) file.writeUInt16BE(dots, at)
+  return new Uint8Array(file)
+}
 
 /** The resolution of a PNG. The file has it in dots per metre: across, down, and a 1 for the metre. */
 function resolution(dpi: number): Record<string, Uint8Array> {
@@ -59,28 +68,43 @@ async function pixelsOf({ bytes, pixels }: Drawing): Promise<{ width: number, he
 const near = (color: number[], wanted: number[], name: string) => assert.ok(color.every((value, i) => Math.abs(value - wanted[i]!) < 12), `${name}: ${color.join()} should be ${wanted.join()}`)
 
 suite('Images in a PDF', () => {
-  test('are printed at the same size, whatever resolution their file has', async () => {
-    const kinds = [{}, resolution(150), resolution(300)]
-    const files = Object.fromEntries(kinds.flatMap((kind, i) => [[`${i}.png`, drawPng(150, 75, flag(75), kind)], [`tiny${i}.png`, drawPng(10, 5, flag(5), kind)]]))
-    const text = `# One\n\n${kinds.map((_, i) => `![](${i}.png)\n\nText ![](tiny${i}.png)`).join('\n\n')}`
+  test('are printed at the size that\'s set in their file, but with at least 150 dots per inch', async () => {
+    const draw = (width: number, dpi?: number) => drawPng(width, width / 2, flag(width / 2), dpi ? resolution(dpi) : {})
     const converter = createConverter(host)
-    const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8(text), ...files })), name: 'Book' }, { settings: {} })
-    const { pages } = await readPdf((await converter.pdf(book, new Date('2026-01-02'))).pdf)
-    const sizes = pages.flatMap(({ images }) => images).map(({ left, bottom, right, top }) => [right - left, top - bottom].map(Math.round))
-    // On its own, 150 pixels are an inch. In a line of text, an image is as high as the letters, unless it's smaller.
-    assert.deepEqual(sizes, kinds.flatMap(() => [[72, 36], [10, 5]]))
+    const print = async (text: string, files: Record<string, Uint8Array>) => {
+      const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8(`# One\n\n${text}`), ...files })), name: 'Book' }, { settings: {} })
+      const { pdf, notes } = await converter.pdf(book, new Date('2026-01-02'), true)
+      const { pages } = await readPdf(pdf)
+      return { sizes: pages.flatMap(({ images }) => images).map(({ left, bottom, right, top }) => [right - left, top - bottom].map(Math.round)), notes }
+    }
+    const files = { 'plain.png': draw(300), '96.png': draw(300, 96), '200.png': draw(300, 200), '300.png': draw(300, 300), 'wide.png': draw(600), 'tiny.png': draw(20, 300) }
+    assert.deepEqual(await print(`${Object.keys(files).slice(0, -1).map(name => `![](${name})`).join('\n\n')}\n\nText ![](tiny.png)`, files), {
+      sizes: [[144, 72], [144, 72], [108, 54], [72, 36], [252, 126], [5, 2]],
+      notes: ['Images look their best in print from 300 DPI. At their size on the page, these have fewer: '
+        + 'plain.png (150 DPI, should be 600 × 300 pixels, with 300 DPI in the file or {width=2in} in the text), '
+        + '96.png (150 DPI, should be 600 × 300 pixels, with 300 DPI in the file or {width=2in} in the text), '
+        + '200.png (200 DPI, should be 450 × 225 pixels, with 300 DPI in the file or {width=1.5in} in the text), '
+        + 'wide.png (171 DPI, should be 1050 × 525 pixels).'],
+    })
+    // Whoever does what it says doesn't hear about it again
+    for (const [width, file] of [['', draw(600, 300)], ['{width=2in}', draw(600)]] as const) assert.deepEqual(await print(`![](a.png)${width}`, { 'a.png': file }), { sizes: [[144, 72]], notes: [] })
   })
 
-  test('are the same way up as in Typst, which would stretch them otherwise', async () => {
+  test('are as large and the same way up as Typst would make them', async () => {
     const typst = await loadTypst(await host.typst(), [await host.font('merriweather/Regular.ttf')])
     const jpeg = await drawJpeg(300, 200)
-    const files = { 'PNG': drawPng(300, 200, flag(200)), 'turned PNG': drawPng(300, 200, flag(200), { eXIf: exif(6, 150) }), 'JPEG': jpeg, 'turned JPEG': withExif(jpeg, 6, 300), cmyk, gif }
+    const files = {
+      'PNG': drawPng(300, 200, flag(200)), 'PNG with 300 DPI': drawPng(300, 200, flag(200), resolution(300)), 'turned PNG': drawPng(300, 200, flag(200), { eXIf: exif(6, 150) }),
+      'JPEG': jpeg, 'JPEG with 300 DPI': withDots(jpeg, 300, 1), 'JPEG with 118 dots per centimetre': withDots(jpeg, 118, 2), 'turned JPEG': withExif(jpeg, 6, 300), cmyk, gif,
+    }
     for (const [name, bytes] of Object.entries(files)) {
-      const layout = typst.layout({ '/main.typ': '#context { let (width, height) = measure(image("/image")); [#metadata((("shape", width / height, 1, 0, 0),))<marks>] }' }, new Map([['/image', bytes]]))
-      const [width, height] = inspect(bytes).pixels
-      assert.equal((width / height).toFixed(3), (layout.marks[0]!.data as number).toFixed(3), name)
+      const layout = typst.layout({ '/main.typ': '#context { let (width, height) = measure(image("/image")); [#metadata((("size", (width / 1pt, height / 1pt), 1, 0, 0),))<marks>] }' }, new Map([['/image', bytes]]))
+      const { pixels, dpi } = inspect(bytes)
+      assert.deepEqual((layout.marks[0]!.data as number[]).map((side, i) => Math.round(pixels[i]! * 72 / side)), [dpi, dpi], name)
       layout.free()
     }
+    // Typst takes these for inches
+    assert.equal(Math.round(inspect(withExif(jpeg, 1, 118, 3)).dpi), 300)
   })
 
   test('have the pixels for their size on the page, but never more than they had', async () => {

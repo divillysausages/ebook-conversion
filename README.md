@@ -76,7 +76,7 @@ To put it on a site of your own, run `npm install` and `npm run build`, and copy
 - **Chapters** are `.md` or `.docx` files, in the order of their names, with 2 before 10. They can be in subfolders. In a Word document with more than one chapter, give their titles the style Heading 1.
 - **The cover** is the image called `cover`, or else the only image that no chapter uses. For print, one called `back-cover` goes on the back, or else the `description` from `book.yaml`.
 - **Front and back matter** is recognised by name: `copyright.md`, `dedication.md`, `epigraph.md` or `foreword.md` go before the story, and `afterword.md` or `about-the-author.md` after it.
-- **Images** can be anywhere in the folder: `![A map](images/map.png)`. Add `{.full-page}` or `{.double-page}` to give one a page or two of its own. An image that's missing or damaged is left out, and listed when the book is made.
+- **Images** can be anywhere in the folder: `![A map](images/map.png)`. In the PDFs, an image has the size that's set in its file, if there's room for it: 600 pixels at 300 DPI are 2 inches wide. A file with less than 150 DPI, or none, prints at 150. Add `{width=2in}` to choose the width yourself, or `{.full-page}` or `{.double-page}` to give an image a page or two of its own. One that's missing or damaged is left out, and listed when the book is made.
 - **Scene breaks** are a line with just `***`.
 - **Settings** go in an optional `book.yaml`, for the title, the author, the order of the chapters and everything about the design. [All the settings](SETTINGS.md).
 

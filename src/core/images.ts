@@ -125,15 +125,21 @@ export function createImages(load: (codec: Codec) => Promise<WebAssembly.Module>
 /** Not drawings, animations, CMYK (four colours), or anything but a JPEG that a camera has turned. */
 const canRead = ({ type, colors, turn }: ReturnType<typeof inspect>) => ['jpeg', 'png', 'webp'].includes(type) && colors !== 4 && (turn === 1 || type === 'jpeg')
 
-/** What a file says about its image. Its size is the right way up. */
+/** What a file says about its image. Its size is the right way up, and it has 72 DPI if the file has none. */
 export function inspect(bytes: Uint8Array) {
   const { type, width, height } = readImage(bytes)!
-  let [turn, colors] = [1, 3]
+  let [dpi, cameraDpi, turn, colors] = [0, 0, 1, 3]
   const profile: Uint8Array[] = []
   try {
     for (const [name, data] of partsOf(bytes, type)) {
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
       const startsWith = (text: string) => text === String.fromCharCode(...data.subarray(0, text.length))
-      if (['FFE1', 'eXIf', 'EXIF'].includes(name) && (name !== 'FFE1' || startsWith('Exif\0\0'))) turn = readExif(name === 'FFE1' ? data.subarray(6) : data).get(0x112) ?? 1
+      if (['FFE1', 'eXIf', 'EXIF'].includes(name) && (name !== 'FFE1' || startsWith('Exif\0\0'))) {
+        const exif = readExif(name === 'FFE1' ? data.subarray(6) : data)
+        turn = exif.get(0x112) ?? 1
+        cameraDpi = Math.max(exif.get(0x11A) ?? 0, exif.get(0x11B) ?? 0) * (exif.get(0x128) === 3 ? 2.54 : 1)
+      } else if (name === 'FFE0' && startsWith('JFIF\0') && data[7]) dpi = Math.max(view.getUint16(8), view.getUint16(10)) * (data[7] === 2 ? 2.54 : 1)
+      else if (name === 'pHYs' && data[8] === 1) dpi = Math.max(view.getUint32(0), view.getUint32(4)) * 0.0254
       else if (/^FFC[^48C]$/.test(name)) colors = data[5]!
       else if (name === 'IHDR') colors = data[9]! % 4 ? 3 : 1
       else if (name === 'FFE2' && startsWith('ICC_PROFILE\0')) profile.push(data.subarray(14))
@@ -142,6 +148,8 @@ export function inspect(bytes: Uint8Array) {
     }
   } catch { /* It ends too soon. What came before is all there is. */ }
   return {
+    // Files can have it in dots per metre or centimetre, where 200 DPI ends up as 199.9996
+    dpi: Math.round(cameraDpi || dpi) || 72,
     type, colors, turn, pixels: (turn > 4 ? [height, width] : [width, height]) as [number, number],
     profile: profile.length ? new Uint8Array(profile.flatMap(part => [...part])) : undefined,
   }
@@ -182,7 +190,10 @@ function isIntact(png: Uint8Array): boolean {
   return false
 }
 
-/** What a camera notes down, by its number: 0x112 is which way it was held. */
+/**
+ * What a camera notes down, by its number: 0x112 is which way it was held, 0x11A and 0x11B are its dots per inch, or per
+ * centimetre if 0x128 is 3. Photoshop writes these as well.
+ */
 function readExif(data: Uint8Array): Map<number, number> {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const little = data[0] === 0x49
@@ -191,7 +202,9 @@ function readExif(data: Uint8Array): Map<number, number> {
   const list = view.getUint32(4, little)
   return new Map(Array.from({ length: view.getUint16(list, little) }, (_, i) => {
     const at = list + 2 + 12 * i
-    return [view.getUint16(at, little), view.getUint16(at + 8, little)]
+    const place = view.getUint32(at + 8, little)
+    const fraction = view.getUint16(at + 2, little) === 5 && place + 8 <= data.length
+    return [view.getUint16(at, little), fraction ? view.getUint32(place, little) / (view.getUint32(place + 4, little) || 1) : view.getUint16(at + 8, little)]
   }))
 }
 
