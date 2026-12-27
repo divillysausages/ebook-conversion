@@ -1,8 +1,7 @@
 * text=auto eol=lf
 
-# Large and binary files live in Git LFS
-*.ttf  filter=lfs diff=lfs merge=lfs -text
-*.otf  filter=lfs diff=lfs merge=lfs -text
+# Large files live in Git LFS. The fonts don't: they're small, and everyone who uses the tool needs them, while downloads
+# from LFS count towards a monthly allowance.
 *.wasm filter=lfs diff=lfs merge=lfs -text
 *.zst  filter=lfs diff=lfs merge=lfs -text
 *.jpg  filter=lfs diff=lfs merge=lfs -text

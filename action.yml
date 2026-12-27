@@ -23,39 +23,20 @@ runs:
       with:
         node-version: 24
 
-    - name: Get the converter
-      id: converter
+    - name: Get Pandoc and Typst
       shell: bash
-      env:
-        REPOSITORY: ${{ github.action_repository }}
-        REF: ${{ github.action_ref }}
-      run: |
-        path=$GITHUB_ACTION_PATH
-        # GitHub downloads actions without what's in Git LFS, which is where the fonts are. Only "uses: ./" has no ref.
-        if [ -n "$REF" ]; then
-          path=$RUNNER_TEMP/ebook-conversion
-          git init --quiet "$path"
-          cd "$path"
-          git lfs install --local
-          git config remote.origin.url "$GITHUB_SERVER_URL/$REPOSITORY"
-          git fetch --quiet --depth 1 origin "$REF"
-          git checkout --quiet --force FETCH_HEAD
-        fi
-        cd "$path"
-        npm ci --omit=dev
-        echo "path=$path" >> "$GITHUB_OUTPUT"
+      run: cd "$GITHUB_ACTION_PATH" && npm ci --omit=dev
 
     - name: Make the book
       id: book
       shell: bash
       env:
-        CONVERTER: ${{ steps.converter.outputs.path }}
         FOLDER: ${{ inputs.folder }}
       run: |
         files=$(mktemp -d "$RUNNER_TEMP/book-XXXX")
         # The time of the commit, so that the same commit always gives exactly the same book
         export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-        node "$CONVERTER/src/cli/cli.ts" "$FOLDER" --out "$files"
+        node "$GITHUB_ACTION_PATH/src/cli/cli.ts" "$FOLDER" --out "$files"
         echo "files=$files" >> "$GITHUB_OUTPUT"
 
     - name: Attach it to a release

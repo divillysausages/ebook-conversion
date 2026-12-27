@@ -6,7 +6,7 @@ It works in three places, and gives exactly the same book in each: on your compu
 
 ## On your computer
 
-You need [Node.js](https://nodejs.org/) 24 or later, and [Git LFS](https://git-lfs.com/), which holds the fonts.
+You need [Node.js](https://nodejs.org/) 24 or later.
 
 ```sh
 git clone https://github.com/divillysausages/ebook-conversion
@@ -71,7 +71,7 @@ To put it on a site of your own, run `npm install` and `npm run build`, and copy
 
 ## Working on it
 
-`src/core` has everything that makes the book. It can't use anything that a browser doesn't have. `src/cli` is the command, `src/web` the page, and `action.yml` the GitHub Action, which runs the command.
+`src/core` has everything that makes the book. It can't use anything that a browser doesn't have. `src/cli` is the command, `src/web` the page, and `action.yml` the GitHub Action, which runs the command. The tests need the sample's pictures, which are in [Git LFS](https://git-lfs.com/).
 
 ```sh
 npm test           # the core, with whole books

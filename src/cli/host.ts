@@ -12,9 +12,5 @@ const compile = async (name: string) => WebAssembly.compile(await readFile(new U
 export const host: Host = {
   pandoc: () => compile('pandoc-wasm/pandoc.wasm'),
   typst: () => compile('@myriaddreamin/typst-ts-web-compiler/wasm'),
-  async font(path) {
-    const bytes = new Uint8Array(await readFile(new URL(`../../fonts/${path}`, import.meta.url)))
-    if (bytes.length < 1000) throw new Error('The fonts haven\'t been downloaded yet. Install Git LFS (https://git-lfs.com), then run "git lfs pull" in the folder of this tool.')
-    return bytes
-  },
+  font: async path => new Uint8Array(await readFile(new URL(`../../fonts/${path}`, import.meta.url))),
 }
