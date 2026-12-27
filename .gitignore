@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+
+# Private or local-only: my old template and the novel used for local tests
+/legacy/
+/book-template/
+/.claude/
