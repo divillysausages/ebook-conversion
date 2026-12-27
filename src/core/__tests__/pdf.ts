@@ -3,7 +3,7 @@ import { getDocument, OPS, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mj
 
 /** Everything is in points, from the bottom left corner of the page. */
 export interface Box { left: number, bottom: number, right: number, top: number }
-export interface Line { x: number, y: number, text: string }
+export interface Line { x: number, y: number, /** Of the letters. */ size: number, text: string }
 export interface Image extends Box { dpi: number }
 
 type Matrix = [number, number, number, number, number, number]
@@ -22,15 +22,15 @@ export async function readPdf(bytes: Uint8Array) {
   const pages = await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
     const page = await pdf.getPage(i + 1)
     const [, , width, height] = page.view
-    const rows = new Map<number, { x: number, text: string }>()
+    const rows = new Map<number, { x: number, size: number, text: string }>()
     for (const item of (await page.getTextContent()).items) {
       if (!('str' in item)) continue
       const y = Math.round(10 * item.transform[5]) / 10
       const row = rows.get(y)
-      rows.set(y, { x: row?.x ?? item.transform[4], text: (row?.text ?? '') + item.str })
+      rows.set(y, { x: row?.x ?? item.transform[4], size: Math.max(row?.size ?? 0, Math.hypot(item.transform[2], item.transform[3])), text: (row?.text ?? '') + item.str })
     }
     /** From top to bottom. */
-    const lines = [...rows].map(([y, { x, text }]): Line => ({ x, y, text: text.replaceAll('\u2060', '').trim() })).filter(({ text }) => text).sort((a, b) => b.y - a.y)
+    const lines = [...rows].map(([y, { x, size, text }]): Line => ({ x, y, size, text: text.replaceAll('\u2060', '').trim() })).filter(({ text }) => text).sort((a, b) => b.y - a.y)
 
     const images: Image[] = []
     /** Lines that are drawn, such as crop marks. */

@@ -274,6 +274,85 @@ suite('The PDF', () => {
     const { pages } = await readPdf((await converter.pdf(await read({ 'dedication.md': 'For Tom.', ...chapters }), NOW)).pdf)
     assert.deepEqual(pages.map(text).filter(Boolean).slice(1), ['For Tom.', 'Contents|Chapter One 1|Chapter Two 2', '— Chapter One —|See the map, or the end.1|1A note.|1', '— Chapter Two —|The end.|2'])
   })
+
+  const sentence = 'To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. '
+  const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.2, `${what}: ${actual}, not ${expected}`)
+
+  test('keeps its headers and page numbers away from the edge of the paper, or puts them where the author wants', async () => {
+    const make = async (yaml: string) => {
+      const book = await read({ '1.md': `# One\n\n${sentence.repeat(50)}` }, `author: Jane\n${yaml}`)
+      const { pages } = await readPdf((await converter.pdf(book, NOW)).pdf)
+      const { lines, height } = pages.filter(({ lines }) => /^\d+$/.test(lines.at(-1)?.text ?? ''))[1]!
+      const [header, first, second] = lines, [last, number] = lines.slice(-2)
+      const step = first!.y - second!.y
+      return { top: height * 72 - header!.y, aboveText: (header!.y - first!.y) / step, belowText: (last!.y - number!.y) / step, bottom: number!.y, sizes: [header!.size, number!.size], textSize: first!.size }
+    }
+    for (const look of Object.keys(LOOKS)) {
+      const { top, aboveText, belowText, bottom, sizes, textSize } = await make(`look: ${look}`)
+      assert.ok(top > 35.8 && bottom > 35.8, `half an inch from the edge in the ${look} look: ${top}, ${bottom}`)
+      assert.ok(aboveText > 1.25 && aboveText < 2.05 && belowText > 1.25 && belowText < 2.55, `close to the text in the ${look} look: ${aboveText}, ${belowText} lines`)
+      for (const size of sizes) near(size, textSize * (look === 'large-print' ? 0.95 : 0.85), `size in the ${look} look`)
+    }
+    const own = await make('header-size: 7pt\nheader-from-top: 0.4in\nfooter-from-bottom: 0.6in')
+    near(own.top - 0.7 * 7, 0.4 * 72, 'from the edge to the top of the header')
+    near(own.bottom, 0.6 * 72, 'from the page number to the edge')
+    assert.deepEqual(own.sizes.map(Math.round), [7, 7])
+    const far = await make('header-from-top: 3in\nfooter-from-bottom: 3in')
+    near(far.aboveText, 1, 'lines above the text, however far down the author wants it')
+    near(far.belowText, 1, 'lines below the text')
+  })
+
+  test('has its lines on a grid if the author wants, and says where that and the margins are', async () => {
+    const paragraphs = `${sentence.repeat(4)}\n\n`.repeat(12)
+    const { pdf, shape } = await converter.pdf(await read({ '1.md': `# One\n\n${paragraphs}***\n\n${paragraphs}` }, 'page-bottoms: grid\ntitle-page: false\ncontents-page: false\nmargin-inside: 1in'), NOW)
+    const { pages } = await readPdf(pdf)
+    assert.ok(pages.length > 4)
+    pages.forEach(({ lines, height }, i) => {
+      const text = lines.slice(1, -1).filter(({ text }) => /[a-z]{3}/.test(text))
+      near(Math.min(...text.map(({ x }) => x)), i % 2 ? shape.outside : shape.inside, `left margin of page ${i + 1}`)
+      for (const { y } of text) {
+        const above = shape.lastBaseline - (height * 72 - y)
+        near(above, Math.round(above / shape.step) * shape.step, `line on page ${i + 1}`)
+      }
+    })
+  })
+
+  test('has the copyright text at the bottom of its page, or at the top', async () => {
+    for (const [yaml, top] of [['', false], ['\ncopyright-position: top', true]] as const) {
+      const { pages } = await readPdf((await converter.pdf(await read(chapters, `rights: © 2026 Jane\nisbn: 978-1-234-56789-7${yaml}`), NOW)).pdf)
+      const { lines, height } = pages.find(({ lines }) => lines[0]?.text.startsWith('©'))!
+      assert.ok(top ? height * 72 - lines[0]!.y < 65 : lines.at(-1)!.y < 90, `${lines[0]!.y}`)
+    }
+  })
+
+  test('can have the first line of a chapter in small capitals, however many words fit on it', async () => {
+    // This font has no small capitals, so they're made from capitals. That makes them easy to tell apart here.
+    const contents = { '1.md': `# One\n\n${sentence.repeat(3)}`, '2.md': '# Two\n\nIt was dark.', '3.md': `# Three\n\nLondon, 1888\\\n${sentence.repeat(3)}` }
+    const make = async (yaml: string) => {
+      const { pages } = await readPdf((await converter.pdf(await read(contents, `title-page: false\ncontents-page: false\nfont: Crimson Text\n${yaml}`), NOW)).pdf)
+      return pages.map(({ lines }) => lines.slice(1, -1).map(({ text }) => text))
+    }
+    const upper = (text: string) => text === text.toUpperCase()
+    const plain = await make('drop-caps: false\nopening-line-small-caps: true\nopening-small-caps: 2')
+    assert.ok(plain.every(lines => lines.every((line, i) => upper(line) === !i)), plain.join('|'))
+    assert.match(plain[0]!.join(' '), /^TO SHERLOCK HOLMES SHE IS ALWAYS THE WOMAN\. I HAVE SELDOM heard/)
+    const beside = await make('opening-line-small-caps: true')
+    assert.match(beside[0]!.join(' '), /^O SHERLOCK HOLMES SHE IS ALWAYS THE [A-Z .]*\b[a-z]/)
+    assert.deepEqual([beside[1], beside[2]![0]], [['IT WAS DARK.'], 'ONDON, 1888'])
+    // Without it, the number of words counts
+    assert.match((await make('drop-caps: false\nopening-small-caps: 2'))[0]![0]!, /^TO SHERLOCK Holmes she/)
+  })
+
+  test('has every word once next to a drop cap, whatever the chapter starts with', async () => {
+    const contents = { '1.md': '# One\n\nI ran.', '2.md': `# Two\n\n[Bonjour](https://example.com/), he said. ${sentence}`, '3.md': `# Three\n\n[]{#here}*To* be sure. ${sentence}`, '4.md': `# Four\n\nSee [this](3.md#here). ${sentence}`, '5.md': `# Five\n\nRoses are red,\\\nViolets are blue,\\\nSugar is sweet,\\\nAnd so are you.\\\n${sentence}` }
+    const { pages } = await readPdf((await converter.pdf(await read(contents, 'title-page: false\ncontents-page: false'), NOW)).pdf)
+    const starts = pages.map(({ lines }) => lines.slice(1, -1).map(({ text }) => text))
+    assert.deepEqual(starts[0], ['I ran.'])
+    assert.match(starts[1]![0]!, /^onjour, he said\./)
+    assert.match(starts[2]![0]!, /^o be sure\./)
+    assert.match(starts[3]![0]!, /^ee this\./)
+    assert.deepEqual(starts[4]!.slice(0, 4), ['oses are red,', 'Violets are blue,', 'RSugar is sweet,', 'And so are you.'])
+  })
 })
 
 suite('Word', () => {

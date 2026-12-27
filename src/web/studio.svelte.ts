@@ -1,5 +1,6 @@
 // The page's state: the books it remembers, the one that's open, and what the converter makes of it.
 import { defaultOrder, fileName, isIgnored, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
+import type { PageShape } from '../core/pdf.ts'
 import { complete, findBookFile, writeBookFile, type BookFile, type ChapterEntry, type Kind, type Placement, type SettingKey, type Settings } from '../core/settings.ts'
 import { createClient, Crash, type Client } from './client.ts'
 import type { Intake } from './intake.ts'
@@ -16,7 +17,14 @@ export interface SavedBook {
   book: BookFile
   /** The chapters it had, to spot the new ones. */
   files: string[]
+  /** Whether the pages show their margins and the line grid. Left out, that's only when the text is set on the grid. */
+  guides?: boolean
 }
+
+/** The finished pages, and what it takes to show them. */
+export interface Made { bytes: Uint8Array<ArrayBuffer>, start: number, cover: boolean, shape: PageShape }
+
+const DOWNLOADS = { epub: 'Making the e-book', pdf: 'Making the PDF', print: 'Making the PDF for print', cover: 'Making the cover for print' }
 
 export interface Notice { text: string, action?: string, run?: () => void }
 
@@ -51,17 +59,30 @@ class Studio {
   /** What the folder is called, which the title can come from. */
   #name = ''
   overview = $state.raw<Overview>()
-  pdf = $state.raw<{ bytes: Uint8Array<ArrayBuffer>, start: number }>()
+  pdf = $state.raw<Made>()
+  /** The pages that are on screen, which takes a moment longer than making them. */
+  #drawn = $state.raw<Made>()
   /** What the folder's book.yaml says, to know when it's out of date. */
   #yaml = $state.raw<string>()
 
   engines = $state<'checking' | 'missing' | 'downloading' | 'ready'>('checking')
   received = $state(0)
-  /** What it's doing, in words. */
+  /** The step it's at while it reads the files or makes the pages, in words. */
   busy = $state('')
-  /** Whether the pages on screen are what the settings say. */
-  current = $state(false)
+  /** What's being made to download. */
+  saving = $state<keyof typeof DOWNLOADS>()
   error = $state('')
+  /** Counts what the author changes, to know whether the pages have it all. */
+  changes = $state(0)
+  #made = $state(-1)
+  current = $derived(this.#made === this.changes)
+  #changed = 0
+  /** How long it took from the last change until the pages had it, in milliseconds. */
+  took = $state(0)
+  /** Whether the pages on screen will be replaced in a moment. That starts with the change itself, so that it never looks as if nothing happens. */
+  outdated = $derived(this.pdf !== undefined && !this.error && (!this.current || this.#drawn !== this.pdf))
+  /** What it's doing, in words. */
+  status = $derived(this.saving ? DOWNLOADS[this.saving] : this.busy || (!this.outdated ? '' : this.#drawn ? 'Updating the pages' : 'Laying out the pages'))
   notices = $state.raw<Notice[]>([])
   skipped = $state.raw<string[]>([])
   notes = $state.raw<string[]>([])
@@ -75,6 +96,7 @@ class Studio {
   #paths = $derived([...this.files?.keys() ?? []].filter(path => !isIgnored(path)))
   #order = $derived(orderChapters(this.#paths, this.open?.book.chapters))
   leftOut = $derived(this.#order.leftOut)
+  guides = $derived(this.open?.guides ?? this.settings['page-bottoms'] === 'grid')
   staleBookFile = $derived(this.#yaml !== undefined && this.open !== undefined && writeBookFile($state.snapshot(this.open.book)) !== this.#yaml)
 
   chapters = $derived.by(() => this.#order.chapters.map((entry): ChapterRow => {
@@ -154,7 +176,8 @@ class Studio {
       this.open!.folder = folder
       this.#name = name
       this.files = files
-      this.overview = this.pdf = undefined
+      this.overview = this.pdf = this.#drawn = undefined
+      this.took = 0
       this.#yaml = undefined
     }
 
@@ -213,7 +236,8 @@ class Studio {
 
   close() {
     this.#id = this.error = ''
-    this.files = this.overview = this.pdf = undefined
+    this.files = this.overview = this.pdf = this.#drawn = undefined
+    this.took = 0
     this.notices = this.skipped = this.notes = []
   }
 
@@ -231,6 +255,7 @@ class Studio {
     const usual = key === 'look' ? 'standard' : complete({ look: settings.look })[key]
     if (value === undefined || value === usual) delete settings[key]
     else Object.assign(settings, { [key]: value })
+    if (key === 'page-bottoms') delete this.open!.guides // Whoever chooses the grid wants to see it
     this.changed()
   }
 
@@ -262,8 +287,14 @@ class Studio {
     this.changed()
   }
 
+  showGuides(show: boolean) {
+    this.open!.guides = show
+    this.#save()
+  }
+
   changed(delay = 600) {
-    this.current = false
+    this.changes++
+    this.#changed = performance.now()
     this.error = ''
     this.#save()
     clearTimeout(this.#timer)
@@ -303,7 +334,7 @@ class Studio {
   async #makeUntilCurrent() {
     while (this.open && this.files && !this.current && !this.error) {
       const { id, book } = this.open
-      this.current = true // Until a change says otherwise
+      const { changes } = this
       try {
         this.busy = this.pdf ? 'Updating the pages' : 'Reading your book'
         const overview = await this.#client.read($state.snapshot(book))
@@ -314,9 +345,10 @@ class Studio {
         Object.assign(this.open, { title: overview.settings.title, author: overview.settings.author })
         this.#save()
         if (!this.pdf) this.busy = 'Laying out the pages'
-        const { pdf, start, skipped, notes } = await this.#client.pdf(Date.now(), false)
+        const { pdf, start, cover, shape, skipped, notes } = await this.#client.pdf(Date.now(), false)
         if (this.#id !== id) continue
-        this.pdf = { bytes: pdf as Uint8Array<ArrayBuffer>, start }
+        this.pdf = { bytes: pdf as Uint8Array<ArrayBuffer>, start, cover, shape }
+        this.#made = changes
         this.skipped = [...overview.skipped, ...skipped]
         this.notes = [...overview.notes, ...notes]
       } catch (error) {
@@ -325,8 +357,15 @@ class Studio {
     }
   }
 
+  /** These pages are on screen now. */
+  drew(made: Made) {
+    // The first time takes longer, as it has to load the programs too
+    if (this.#drawn && this.#drawn !== made && this.current) this.took = performance.now() - this.#changed
+    this.#drawn = made
+  }
+
   async #fail(error: Error) {
-    this.current = false
+    this.#made = -1
     this.error = error instanceof Crash ? 'The converter ran out of memory, or crashed. Closing other tabs and apps can help. Any change starts it again.' : error.message
     if (!(error instanceof Crash)) return
     this.#client.stop()
@@ -339,16 +378,17 @@ class Studio {
     this.changed(0)
   }
 
-  async save(kind: 'epub' | 'pdf' | 'print' | 'cover' | 'yaml') {
+  saveBookFile() {
+    const text = writeBookFile($state.snapshot(this.open!.book))
+    this.#yaml = text
+    offer(new Blob([text], { type: 'text/yaml' }), 'book.yaml')
+  }
+
+  async save(kind: keyof typeof DOWNLOADS) {
+    this.saving = kind
     try {
-      if (kind === 'yaml') {
-        const text = writeBookFile($state.snapshot(this.open!.book))
-        this.#yaml = text
-        return offer(new Blob([text], { type: 'text/yaml' }), 'book.yaml')
-      }
       const name = fileName(this.settings.title)
       if (kind === 'epub') {
-        this.busy = 'Making the e-book'
         const epub = await this.#client.epub($state.snapshot(this.open!.book), Date.now())
         return offer(new Blob([epub as Uint8Array<ArrayBuffer>], { type: 'application/epub+zip' }), `${name}.epub`)
       }
@@ -357,12 +397,10 @@ class Studio {
       if (!this.current || !this.pdf) return
       if (kind === 'pdf') return offer(new Blob([this.pdf.bytes], { type: 'application/pdf' }), `${name}.pdf`)
       if (kind === 'print') {
-        this.busy = 'Making the PDF for print'
         const { pdf, pages, bleed, skipped, notes } = await this.#client.pdf(Date.now(), true)
         offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (print).pdf`)
         this.#tell(skipped, [`The PDF for print has ${pages} pages, ${bleed ? 'with bleed' : `without bleed${this.overview?.settings.bleed === 'auto' ? ', as no image runs to the edge' : ''}`}. Its cover is a file of its own.`, ...notes])
       } else {
-        this.busy = 'Making the cover for print'
         const { pdf, skipped, notes } = await this.#client.cover(Date.now())
         if (pdf) offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (cover).pdf`)
         this.#tell(skipped, notes)
@@ -370,7 +408,7 @@ class Studio {
     } catch (error) {
       await this.#fail(error as Error)
     } finally {
-      this.busy = ''
+      this.saving = undefined
     }
   }
 

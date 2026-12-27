@@ -91,14 +91,16 @@ export function plainText(nodes: Node[]): string {
 
 export const isBlank = (nodes: Node[]) => plainText(nodes).trim() === '' && ![...everyNode(nodes)].some(({ t }) => t === 'Image' || t === 'Note')
 
-/** Removes the first characters of some text, keeping the formatting of the rest. */
-export function dropStart(nodes: Node[], count: number): Node[] {
+/** Removes the first characters of some text, keeping the formatting of the rest. `keep` is for what has no characters, such as notes and the targets of links. */
+export function dropStart(nodes: Node[], count: number, keep = false): Node[] {
   const [first, ...rest] = nodes
   if (!first || count <= 0) return nodes
   const length = plainText([first]).length
-  if (length <= count) return dropStart(rest, count - length)
+  if (length <= count) return [...keep && !length ? [first] : [], ...dropStart(rest, count - length, keep)]
   if (first.t === 'Str') return [text(first.c.slice(count).trimStart()), ...rest]
-  return typeof first.c === 'object' && Array.isArray(first.c) && first.c.every((child: Node) => child?.t) ? [{ t: first.t, c: dropStart(first.c, count) }, ...rest] : nodes
+  if (WITH_INLINES.has(first.t)) return [{ t: first.t, c: dropStart(first.c, count, keep) }, ...rest]
+  const [details, inside, ...others] = first.c // of a link, a span or code
+  return [{ t: first.t, c: [details, typeof inside === 'string' ? inside.slice(count) : dropStart(inside, count, keep), ...others] }, ...rest]
 }
 
 // --- Raw HTML -------------------------------------------------------------------------------------------------------

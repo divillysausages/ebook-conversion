@@ -12,6 +12,7 @@
   const chosen = $derived(studio.open?.book.settings[key])
   const usual = $derived(complete({ look: studio.settings.look })[key])
   const value = $derived(studio.settings[key])
+  const off = $derived(!(setting.applies?.(studio.settings) ?? true))
   /** These accept other values than the ones in the list. */
   const open = $derived(options.length > 0 && (type !== 'choice' || key === 'page-size') && type !== 'font' && type !== 'image')
   const listed = $derived(options.some(([option]) => option === value))
@@ -31,18 +32,18 @@
 </script>
 
 {#if type === 'toggle'}
-  <div class="field">
+  <div class={['field', { half: setting.half, off }]}>
     <label class="toggle">
-      <input type="checkbox" checked={value as boolean} onchange={event => studio.set(key, event.currentTarget.checked)} aria-describedby={help && `${id}-help`}>
+      <input type="checkbox" disabled={off} checked={value as boolean} onchange={event => studio.set(key, event.currentTarget.checked)} aria-describedby={help && `${id}-help`}>
       {label}
     </label>
     {#if help}<p class="help" id="{id}-help">{help}</p>{/if}
   </div>
 {:else}
-  <div class="field">
+  <div class={['field', { half: setting.half, off }]}>
     <div class="top">
       <label for={id}>{label}</label>
-      {#if chosen !== undefined && group !== 'Book'}
+      {#if chosen !== undefined && group !== 'Book' && !off}
         <button class="plain" onclick={() => {
           other = false
           enter('')
@@ -52,7 +53,7 @@
     {#if type === 'long'}
       <textarea {id} rows="4" value={String(value)} oninput={event => enter(event.currentTarget.value)} aria-describedby={help && `${id}-help`}></textarea>
     {:else if options.length}
-      <select {id} value={other || !listed ? '\0' : value} onchange={event => pick(event.currentTarget.value)} aria-describedby={help && `${id}-help`}>
+      <select {id} disabled={off} value={other || !listed ? '\0' : value} onchange={event => pick(event.currentTarget.value)} aria-describedby={help && `${id}-help`}>
         {#each options as [option, name] (option)}<option value={option}>{name}</option>{/each}
         {#if open || !listed}<option value={'\0'}>Something else</option>{/if}
       </select>
@@ -61,7 +62,7 @@
       {/if}
     {:else}
       <div class={{ short: type !== 'text' }}>
-        <Text {id} value={String(value)} {enter} whole={type !== 'text'} keep={!!wrong} {...type === 'number' ? { type, min: setting.min, max: setting.max, step: setting.step } : {}} aria-describedby={help && `${id}-help`} aria-invalid={!!wrong} />
+        <Text {id} disabled={off} value={String(value)} {enter} whole={type !== 'text'} keep={!!wrong} {...type === 'number' ? { type, min: setting.min, max: setting.max, step: setting.step } : {}} aria-describedby={help && `${id}-help`} aria-invalid={!!wrong} />
       </div>
     {/if}
     {#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
@@ -71,7 +72,16 @@
 
 <style>
   .field {
+    grid-column: 1 / -1;
     margin-bottom: 1.1em;
+  }
+
+  .half {
+    grid-column: auto;
+  }
+
+  .off {
+    opacity: 0.5;
   }
 
   .top {

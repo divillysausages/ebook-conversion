@@ -67,7 +67,7 @@ For more than one book, add a workflow for each.
 
 ## On a web page
 
-The page does all the work in the browser, including on a phone. It shows the pages as you change the settings, and remembers them for each book. The first time, it asks before it downloads Pandoc and Typst (about 22 MB). It needs Chrome or Edge 137, Firefox 131 or Safari 18.4.
+The page does all the work in the browser, including on a phone. It shows the pages as you change the settings, with their margins and line grid if you want, and remembers the settings for each book. The first time, it asks before it downloads Pandoc and Typst (about 22 MB). It needs Chrome or Edge 137, Firefox 131 or Safari 18.4.
 
 To put it on a site of your own, run `npm install` and `npm run build`, and copy what's in `dist` to any folder of it. `npm run dev` runs it on your computer.
 

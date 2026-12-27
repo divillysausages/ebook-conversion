@@ -27,8 +27,8 @@ export const TEMPLATE = String.raw`
 #let mark(kind, data) = [#metadata((kind, data))<mark>]
 #let mark-end(kind, data) = place(bottom, mark(kind, data)) // of a block with a fixed height
 
-#let small-caps(body, real: s.small-caps) = if real { smallcaps(body) } else {
-  show regex("\p{Ll}+"): it => text(0.78em, tracking: 0.03em, upper(it))
+#let small-caps(body, real: s.small-caps, wider: 0em) = if real { text(ligatures: false, smallcaps(body)) } else {
+  show regex("\p{Ll}+"): it => text(0.78em, tracking: 0.03em + wider, upper(it))
   body
 }
 
@@ -54,20 +54,20 @@ export const TEMPLATE = String.raw`
     let words = page.at(edge)
     let side = (center: center, outside: outside, inside: inside).at(if edge == "header" { s.header-align } else { "center" })
     let number-side = if s.number-side == "center" { center } else { outside }
-    let dressed(body) = text(size: s.running-size * 1pt, hyphenate: false, body)
-    // It's in the middle of the margin, which doesn't include the paper that's cut off
-    let dy = s.cut * if edge == "header" { 0.5pt } else { -0.5pt }
+    // Everything stands on one line, whatever its size: the edge of this area that's next to the text
+    let line = if edge == "header" { bottom } else { top }
+    let dressed(body, scale: 1) = text(size: s.running-size * scale * 1pt, hyphenate: false, top-edge: "baseline", bottom-edge: "baseline", body)
     if number != none { number = dressed(number) }
     if words != none {
       let body = dressed(styled(s.header-style, words))
       // A long title is set smaller, to stay on one line
       let room = text-width - if number != none { 6 * size } else { 0pt }
       let wide = measure(body).width
-      if wide > room { body = { set text(size: s.running-size * room / wide * 1pt); styled(s.header-style, words) } }
+      if wide > room { body = dressed(styled(s.header-style, words), scale: room / wide) }
       if side == number-side and number != none { body = if side == right { body + h(1.5em) + number } else { number + h(1.5em) + body }; number = none }
-      place(side + horizon, dy: dy, body)
+      place(side + line, body)
     }
-    if number != none { place(number-side + horizon, dy: dy, number) }
+    if number != none { place(number-side + line, number) }
   }
 }
 
@@ -222,17 +222,46 @@ export const TEMPLATE = String.raw`
   for image in after.at(str(id), default: ()) { double-page(..image, now: true) }
 }
 
+// The start of a chapter arrives as a list of words, of which the last one can be all the rest of a paragraph. \`none\` is
+// a line break of the author's own.
+#let joined(words) = for (i, word) in words.enumerate() {
+  if word != none { if i > 0 and words.at(i - 1) != none { " " }; word } else if i > 0 and i < words.len() - 1 { linebreak() }
+}
+
+// Sets as many words as fit on the first line in small capitals. They become one item of the list.
+#let first-line(words, width) = {
+  let most = words.position(word => word == none)
+  if most == none { most = words.len() }
+  if most == 0 { return words }
+  let line(count, wider: 0em) = text(tracking: wider, small-caps(joined(words.slice(0, count)), wider: wider))
+  let fits(count) = measure(width: width, paragraph(indent: false, line(count) + linebreak(justify: s.justify))).height < 1.5 * size
+  let (low, high) = (1, most)
+  while low < high {
+    let middle = calc.ceil((low + high) / 2)
+    if fits(middle) { low = middle } else { high = middle - 1 }
+  }
+  let natural = measure(line(low)).width
+  let room = width - natural
+  // A very long word may still start on this line, rather than leave a hole in it
+  if low == most or not fits(low) or room > width / 3 { return (line(low), ..words.slice(low)) }
+  // Half of the space that's left goes between the letters, as wide spaces between the words would stand out
+  let wider = if s.justify { calc.clamp(room / (measure(line(low, wider: 0.1em)).width - natural) * 0.05, 0, 0.06) * 1em } else { 0em }
+  (line(low, wider: wider) + linebreak(justify: s.justify) + words.at(low), ..words.slice(low + 1))
+}
+
+#let opening-line(words) = context joined(first-line(words, text-width))
+
 // The first lines of a chapter, beside a large first letter. If the first paragraph is too short to fill the space,
-// the next ones help. Paragraphs arrive as (words, rest).
+// the next ones help.
 #let drop-cap(quote, initial, paragraphs) = {
   mark("from", "drop-cap")
   context {
     let capital(font, size) = measure(text(font: font, size: size, top-edge: "cap-height", bottom-edge: "baseline", "H")).height
     let small = capital(s.font, size)
     let big = 100pt * (((s.drop-lines - 1) * step + small) / capital(s.drop-font, 100pt))
-    let letter = text(font: (s.drop-font, s.font), size: big, top-edge: "cap-height", bottom-edge: "baseline", number-type: "lining", initial)
+    let letter = text(font: (s.drop-font, s.font), size: big, top-edge: "cap-height", bottom-edge: "baseline", number-type: "lining", initial.trim())
     // The tail of a Q or a J needs room on the next line too
-    let tail = measure(text(font: (s.drop-font, s.font), size: big, top-edge: "baseline", bottom-edge: "bounds", initial)).height
+    let tail = measure(text(font: (s.drop-font, s.font), size: big, top-edge: "baseline", bottom-edge: "bounds", initial.trim())).height
     let count = s.drop-lines + if tail > leading + 0.25 * size { 1 } else { 0 }
     let side = measure(letter).width + 0.06 * big
     let narrow = text-width - side
@@ -242,26 +271,34 @@ export const TEMPLATE = String.raw`
     let below = none
     let full = false
     let split = false
-    for (i, (words, rest)) in paragraphs.enumerate() {
-      let whole = paragraph(indent: i > 0, words.join(" ") + rest)
+    let opened(words, width) = if s.opening-line { first-line(words, width) } else { words }
+    for (i, words) in paragraphs.enumerate() {
+      if i == 0 { words = opened(words, narrow) }
+      let whole = paragraph(indent: i > 0, joined(words))
       if full { below += whole }
       else if fits(beside + whole) { beside += whole }
       else {
-        let part(count) = paragraph(indent: i > 0, words.slice(0, count).join(" ") + linebreak(justify: s.justify))
+        let part(count) = {
+          let broken = none in words.slice(calc.max(0, count - 1), calc.min(count + 1, words.len()))
+          paragraph(indent: i > 0, joined(words.slice(0, count)) + linebreak(justify: s.justify and not broken))
+        }
         let (low, high) = (0, words.len())
         while low < high {
           let middle = calc.ceil((low + high) / 2)
           if fits(beside + part(middle)) { low = middle } else { high = middle - 1 }
         }
         if low > 0 { beside += part(low) }
-        below = paragraph(indent: i > 0 and low == 0, words.slice(low).join(" ") + rest)
+        below = paragraph(indent: i > 0 and low == 0, joined(words.slice(low)))
         full = true
         split = low > 0
       }
     }
     if not full and measure(width: narrow, beside).height < lines(s.drop-lines - 1) - 0.1pt {
       // A large letter next to a lone short line looks like a mistake
-      for (i, (words, rest)) in paragraphs.enumerate() { paragraph(indent: i > 0, if i == 0 { quote + initial } + words.join(" ") + rest) }
+      for (i, words) in paragraphs.enumerate() {
+        if i == 0 { words = opened((quote + initial + words.at(0, default: none), ..words.slice(calc.min(1, words.len()))), text-width) }
+        paragraph(indent: i > 0, joined(words))
+      }
     } else {
       block(width: 100%, height: lines(count), below: if split { leading } else { gap }, breakable: false, {
         place(top + std.left, dy: 0.8 * size - small, letter)
@@ -369,7 +406,7 @@ export const TEMPLATE = String.raw`
 #let copyright-page(body) = {
   set text(size: calc.min(0.85 * size, 9pt), hyphenate: false)
   set par(justify: false, leading: 0.45em, spacing: 1em)
-  v(1fr)
+  if not s.copyright-at-top { v(1fr) }
   body
 }
 
@@ -476,9 +513,9 @@ export const TEMPLATE = String.raw`
   set page(
     width: page-width + slug + spine-slug, height: page-height + 2 * slug, foreground: if s.crop-marks { crop-marks(s.cut * 1pt) },
     margin: (inside: s.inside * 1pt, outside: s.outside * 1pt, top: s.top * 1pt, bottom: s.bottom * 1pt),
-    // These are the spaces between the text and the edge of the header, rather than between the lines they're on
-    header: running("header"), header-ascent: s.header-distance * 1pt - 0.8 * size - 0.2 * s.running-size * 1pt,
-    footer: running("footer"), footer-descent: s.footer-distance * 1pt - 0.2 * size - 0.8 * s.running-size * 1pt,
+    // The distances are from line to line, and these from the edges of the text
+    header: running("header"), header-ascent: s.header-distance * 1pt - 0.8 * size,
+    footer: running("footer"), footer-descent: s.footer-distance * 1pt - 0.2 * size,
   )
   set text(
     font: (s.font, "${FALLBACK}"), size: size, lang: s.lang, region: s.region, hyphenate: s.hyphenate, ligatures: s.ligatures,

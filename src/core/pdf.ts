@@ -12,7 +12,22 @@ import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
 import { chapterNumber, roman, wordsFor } from './words.ts'
 
-export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Whether the pages are larger, for the printer to trim. */ bleed: boolean, /** Images that Typst can't show. */ skipped: string[], /** Other things the author should know. */ notes: string[] }
+export interface Pdf {
+  pdf: Uint8Array
+  pages: number
+  /** The page where the story begins. */
+  start: number
+  /** Whether the pages are larger, for the printer to trim. */
+  bleed: boolean
+  /** Whether the first page is the cover, which can have a shape of its own. */
+  cover: boolean
+  /** The margins and the lines of the other pages. */
+  shape: PageShape
+  /** Images that Typst can't show. */
+  skipped: string[]
+  /** Other things the author should know. */
+  notes: string[]
+}
 
 interface PageInfo { header: string | null, footer: string | null, number: string | null }
 
@@ -115,7 +130,7 @@ async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean)
   const pdf = layout!.pdf()
   layout!.free()
   return {
-    pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0,
+    pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0, cover: !!book.cover, shape,
     notes: print ? tooSmall(placed) : [],
   }
 }
@@ -164,7 +179,8 @@ function bleedFor({ settings, sections }: Book): number {
 /** How far the edge of the paper is from where it's cut, if there are crop marks. They stay out of the bleed. */
 export const withMarks = (bleed: number) => Math.max(bleed, 9) + 18
 
-type PageShape = ReturnType<typeof measurePage>
+/** Where everything is on a page, in points. */
+export type PageShape = ReturnType<typeof measurePage>
 
 export function measurePage(settings: Settings, bleed: number, marks: boolean) {
   const [width, height] = pageSize(settings['page-size'])!
@@ -178,16 +194,20 @@ export function measurePage(settings: Settings, bleed: number, marks: boolean) {
   const textWidth = width - inside - outside
   if (textWidth < size * 10 || lines < 8) throw new Error('The margins leave no room for the text. Make them smaller, or the page larger.')
   const textHeight = lines * step - (step - size)
-  // Headers and page numbers stay half an inch from the edge of the paper, as long as that leaves space above the text
-  const distance = (usual: number, room: number) => Math.min(usual * step, Math.max(1.3 * step, room - 36))
   const bottom = height - top - textHeight
+  // From the text to the line of the header or the page number, given how far the text is from the edge of the paper.
+  // The usual distance leaves half an inch to the edge, as long as that isn't too close to the text.
+  const running = toPoints(settings['header-size'], size)!
+  const distance = (key: 'header-from-top' | 'footer-from-bottom', room: number, usual: number, letters: number) => settings[key] === 'auto'
+    ? Math.min(usual * step, Math.max(1.3 * step, room - 36))
+    : Math.max(step, room - toPoints(settings[key], size)! - letters)
   // Bleed goes around the paper, except at the spine
   const [cut, spineCut] = marks ? [withMarks(bleed), withMarks(bleed)] : [bleed, 0]
   return {
     size, step, lines, textWidth, inside: inside + spineCut, outside: outside + cut, top: top + cut, bottom: bottom + cut - 0.1,
     width: width + bleed, height: height + 2 * bleed, cut, slug: cut - bleed, spineSlug: spineCut, marks,
-    lastBaseline: top + cut + 0.8 * size + (lines - 1) * step,
-    headerDistance: distance(2, top + 0.8 * size), footerDistance: distance(2.5, bottom + 0.2 * size),
+    lastBaseline: top + cut + 0.8 * size + (lines - 1) * step, running,
+    headerDistance: distance('header-from-top', top + 0.8 * size, 2, 0.7 * running), footerDistance: distance('footer-from-bottom', bottom + 0.2 * size, 2.5, 0),
   }
 }
 
@@ -216,12 +236,12 @@ export function describe(book: Book, page: PageShape, now: Date, print: boolean)
     beside: /^chapter/i.test(settings['chapter-number']) ? ': ' : '\u2003',
     'space-above': Math.min(settings['chapter-space-above'], page.lines / 2), 'space-below': Math.min(settings['chapter-space-below'], page.lines / 3),
     opener: (numberLine ? size('chapter-number-size') : 0) + (titled ? size('chapter-title-size') * (numberLine ? 2 : 1) : 0),
-    'drop-lines': settings['drop-cap-lines'], 'drop-font': settings['drop-cap-font'] || settings.font,
+    'drop-lines': settings['drop-cap-lines'], 'drop-font': settings['drop-cap-font'] || settings.font, 'opening-line': settings['opening-line-small-caps'],
     'break-kind': breakImage ? 'image' : settings['scene-break'] === 'line' ? 'line' : 'text',
     'break-text': ['blank', 'none', 'line'].includes(settings['scene-break']) ? '*' : settings['scene-break'], 'break-image': breakImage ? `/images/${breakImage[0]}` : null, 'break-size': size('scene-break-size'),
-    'header-align': settings['header-align'], 'header-style': settings['header-style'], 'running-size': page.size * 0.95,
+    'header-align': settings['header-align'], 'header-style': settings['header-style'], 'running-size': page.running,
     'number-edge': numberEdge === 'top' ? 'header' : numberEdge === 'bottom' ? 'footer' : 'none', 'number-side': numberSide ?? 'center',
-    dots: settings['contents-dots'], 'numbered-contents': settings['chapter-number'] !== 'none' && sections.some(({ number, title }) => number !== undefined && title.length),
+    'copyright-at-top': settings['copyright-position'] === 'top', dots: settings['contents-dots'], 'numbered-contents': settings['chapter-number'] !== 'none' && sections.some(({ number, title }) => number !== undefined && title.length),
   }
 }
 
@@ -243,7 +263,7 @@ function writeBook(book: Book) {
   collectIds(sections, ids)
   const writer = createWriter({
     pictures, ids, settings, breaks: !['blank', 'none'].includes(settings['scene-break']),
-    dropCap: settings['drop-caps'] ? settings['drop-cap-lines'] : 0, smallCaps: settings['opening-small-caps'],
+    dropCap: settings['drop-caps'] ? settings['drop-cap-lines'] : 0, smallCaps: settings['opening-line-small-caps'] ? 'line' : settings['opening-small-caps'],
   })
   const words = (title: string) => title.split(/\s+/).filter(Boolean)
   const chaptersOn = settings['chapters-start-on']

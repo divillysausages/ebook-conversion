@@ -72,6 +72,7 @@ export interface Settings {
   'drop-caps': boolean
   'drop-cap-lines': number
   'drop-cap-font': string
+  'opening-line-small-caps': boolean
   'opening-small-caps': number
 
   'scene-break': string
@@ -84,11 +85,15 @@ export interface Settings {
   'footer-left-page': string
   'footer-right-page': string
   'page-numbers': string
+  'header-size': string
+  'header-from-top': string
+  'footer-from-bottom': string
   'front-matter-numbers': string
   'back-matter-numbers': string
 
   'title-page': boolean
   'half-title-page': boolean
+  'copyright-position': string
   'contents-page': boolean
   'contents-title': string
   'contents-extras': boolean
@@ -120,6 +125,10 @@ export interface Setting {
   step?: number
   /** Tucked away under "More options" on the web page. */
   more?: boolean
+  /** On the web page, two of these in a row go next to each other. */
+  half?: boolean
+  /** Whether it makes a difference, given the others. If not, the web page greys it out. */
+  applies?: (settings: Settings) => boolean
 }
 
 const RUNNING: Setting['options'] = [['none', 'Nothing'], ['title', 'Book title'], ['author', 'Author'], ['chapter', 'Chapter title']]
@@ -171,16 +180,17 @@ export const SETTINGS: Setting[] = [
   { key: 'chapter-number-position', group: 'Chapter openings', label: 'Where the number goes', type: 'choice', default: 'above', options: [['above', 'On its own line, above the title'], ['beside', 'On the same line as the title']] },
   { key: 'chapter-title-size', group: 'Chapter openings', label: 'Title size', type: 'size', default: '26pt' },
   { key: 'chapter-title-style', group: 'Chapter openings', label: 'Title style', type: 'choice', default: 'bold', options: [['regular', 'Regular'], ['bold', 'Bold'], ['italic', 'Italic'], ['small-caps', 'Small capitals'], ['capitals', 'Capitals']] },
-  { key: 'drop-caps', group: 'Chapter openings', label: 'Start chapters with a drop cap', type: 'toggle', default: true, help: 'A large first letter.' },
   { key: 'chapter-space-above', group: 'Chapter openings', label: 'Space above the title, in lines', type: 'number', default: 6, min: 0, max: 30, step: 1 },
   { key: 'chapter-space-below', group: 'Chapter openings', label: 'Space below the title, in lines', type: 'number', default: 4, min: 0, max: 30, step: 1 },
+  { key: 'drop-caps', group: 'Chapter openings', label: 'Start chapters with a drop cap', type: 'toggle', default: true, help: 'A large first letter.' },
+  { key: 'drop-cap-lines', group: 'Chapter openings', label: 'Drop cap height, in lines', type: 'number', default: 3, min: 2, max: 6, step: 1, half: true, applies: settings => settings['drop-caps'] },
+  { key: 'drop-cap-font', group: 'Chapter openings', label: 'Drop cap font', type: 'font', default: '', half: true, applies: settings => settings['drop-caps'], help: 'Leave it empty to use the same font as the text.' },
+  { key: 'opening-line-small-caps', group: 'Chapter openings', label: 'Opening line in small capitals', type: 'toggle', default: false, help: 'The whole first line of each chapter, instead of a number of words.' },
+  { key: 'opening-small-caps', group: 'Chapter openings', label: 'Opening words in small capitals', type: 'number', default: 0, min: 0, max: 12, step: 1, applies: settings => !settings['opening-line-small-caps'], help: 'How many words of the first line to set in small capitals. Some fonts don\'t have them.' },
   { key: 'chapter-font', group: 'Chapter openings', label: 'Title font', type: 'font', default: '', more: true, help: 'Leave it empty to use the same font as the text.' },
   { key: 'chapter-align', group: 'Chapter openings', label: 'Title position', type: 'choice', default: 'center', options: [['center', 'Centred'], ['left', 'Left'], ['right', 'Right']], more: true },
   { key: 'chapter-number-size', group: 'Chapter openings', label: 'Number size', type: 'size', default: '18pt', more: true },
   { key: 'chapter-number-dashes', group: 'Chapter openings', label: 'Dashes around the number', type: 'toggle', default: true, more: true, help: '— Chapter One —' },
-  { key: 'drop-cap-lines', group: 'Chapter openings', label: 'Drop cap height, in lines', type: 'number', default: 3, min: 2, max: 6, step: 1, more: true },
-  { key: 'drop-cap-font', group: 'Chapter openings', label: 'Drop cap font', type: 'font', default: '', more: true, help: 'Leave it empty to use the same font as the text.' },
-  { key: 'opening-small-caps', group: 'Chapter openings', label: 'Opening words in small capitals', type: 'number', default: 0, min: 0, max: 12, step: 1, more: true, help: 'How many words of the first line to set in small capitals. Some fonts don\'t have them.' },
 
   { key: 'scene-break', group: 'Scene breaks', label: 'Between scenes', type: 'break', default: '❧  ❧  ❧', options: [['❧  ❧  ❧', '❧  ❧  ❧'], ['❦', '❦'], ['*  *  *', '*  *  *'], ['•  •  •', '•  •  •'], ['~', '~'], ['line', 'A short line'], ['blank', 'Blank space']], help: 'Or any text you like, or an image from the book\'s folder.' },
   { key: 'scene-break-size', group: 'Scene breaks', label: 'Size', type: 'size', default: '7pt', more: true },
@@ -188,19 +198,23 @@ export const SETTINGS: Setting[] = [
   { key: 'header-left-page', group: 'Headers, footers and page numbers', label: 'Top of left-hand pages', type: 'running', default: 'title', options: RUNNING },
   { key: 'header-right-page', group: 'Headers, footers and page numbers', label: 'Top of right-hand pages', type: 'running', default: 'chapter', options: RUNNING },
   { key: 'page-numbers', group: 'Headers, footers and page numbers', label: 'Page numbers', type: 'choice', default: 'bottom-center', options: [['bottom-center', 'Bottom, centred'], ['bottom-outside', 'Bottom, outside edge'], ['top-outside', 'Top, outside edge'], ['none', 'None']] },
+  { key: 'header-size', group: 'Headers, footers and page numbers', label: 'Size of the text', type: 'size', default: '0.85em', help: 'Of the headers, footers and page numbers. 0.85em is 85% of the size of the book\'s text. Or give a size, such as 8pt.' },
   { key: 'header-align', group: 'Headers, footers and page numbers', label: 'Header position', type: 'choice', default: 'center', options: [['center', 'Centred'], ['outside', 'Outside edge'], ['inside', 'Inside edge']], more: true },
   { key: 'header-style', group: 'Headers, footers and page numbers', label: 'Header style', type: 'choice', default: 'regular', options: [['regular', 'Regular'], ['italic', 'Italic'], ['small-caps', 'Small capitals'], ['capitals', 'Capitals']], more: true },
   { key: 'footer-left-page', group: 'Headers, footers and page numbers', label: 'Bottom of left-hand pages', type: 'running', default: 'none', options: RUNNING, more: true },
   { key: 'footer-right-page', group: 'Headers, footers and page numbers', label: 'Bottom of right-hand pages', type: 'running', default: 'none', options: RUNNING, more: true },
+  { key: 'header-from-top', group: 'Headers, footers and page numbers', label: 'Space above the headers', type: 'length', default: 'auto', more: true, help: 'From the edge of the page, such as 0.4in. "auto" keeps them two lines above the text, or a little closer if the margin is small.' },
+  { key: 'footer-from-bottom', group: 'Headers, footers and page numbers', label: 'Space below the footers', type: 'length', default: 'auto', more: true, help: 'From the edge of the page, such as 0.6in. "auto" keeps them two and a half lines below the text, or a little closer if the margin is small.' },
   { key: 'front-matter-numbers', group: 'Headers, footers and page numbers', label: 'Page numbers before chapter one', type: 'choice', default: 'none', options: [['none', 'None'], ['roman', 'i, ii, iii']], more: true },
   { key: 'back-matter-numbers', group: 'Headers, footers and page numbers', label: 'Page numbers after the last chapter', type: 'choice', default: 'none', options: [['none', 'None'], ['continue', 'Keep counting']], more: true },
 
-  { key: 'title-page', group: 'Title and contents pages', label: 'Title page', type: 'toggle', default: true },
-  { key: 'half-title-page', group: 'Title and contents pages', label: 'Half-title page', type: 'toggle', default: false, more: true, help: 'A first page with just the title, as many printed novels have.' },
-  { key: 'contents-page', group: 'Title and contents pages', label: 'Contents page', type: 'toggle', default: true, help: 'Every entry links to its chapter. E-books always have a table of contents in the reader\'s menu.' },
-  { key: 'contents-extras', group: 'Title and contents pages', label: 'List front and back matter too', type: 'toggle', default: true, more: true },
-  { key: 'contents-dots', group: 'Title and contents pages', label: 'Dots before the page numbers', type: 'toggle', default: false, more: true },
-  { key: 'contents-title', group: 'Title and contents pages', label: 'Heading', type: 'text', default: '', more: true, help: 'Leave it empty for "Contents", in the book\'s language.' },
+  { key: 'title-page', group: 'Title, copyright and contents pages', label: 'Title page', type: 'toggle', default: true },
+  { key: 'half-title-page', group: 'Title, copyright and contents pages', label: 'Half-title page', type: 'toggle', default: false, more: true, help: 'A first page with just the title, as many printed novels have.' },
+  { key: 'copyright-position', group: 'Title, copyright and contents pages', label: 'Copyright text', type: 'choice', default: 'bottom', options: [['bottom', 'At the bottom of the page'], ['top', 'At the top of the page']] },
+  { key: 'contents-page', group: 'Title, copyright and contents pages', label: 'Contents page', type: 'toggle', default: true, help: 'Every entry links to its chapter. E-books always have a table of contents in the reader\'s menu.' },
+  { key: 'contents-extras', group: 'Title, copyright and contents pages', label: 'List front and back matter too', type: 'toggle', default: true, more: true },
+  { key: 'contents-dots', group: 'Title, copyright and contents pages', label: 'Dots before the page numbers', type: 'toggle', default: false, more: true },
+  { key: 'contents-title', group: 'Title, copyright and contents pages', label: 'Heading', type: 'text', default: '', more: true, help: 'Leave it empty for "Contents", in the book\'s language.' },
 
   { key: 'image-captions', group: 'Images', label: 'Show captions', type: 'toggle', default: false, help: 'Prints each image\'s description under it.' },
   { key: 'screen-dpi', group: 'Images', label: 'Sharpness in the PDF for screens, in DPI', type: 'number', default: 150, min: 72, max: 300, step: 1, more: true, help: 'Large images are made smaller, so that the file stays light. The PDF for print always has 300.' },
@@ -240,7 +254,7 @@ export const LOOKS: Record<string, { summary: string, settings: Partial<Settings
       'page-size': '6x9in', 'font-size': '16pt', 'line-height': 1.35, 'justify': false, 'hyphenate': false, 'paragraph-indent': '1.5em',
       'margin-inside': '0.875in', 'margin-outside': '0.5in', 'margin-top': '0.75in', 'margin-bottom': '0.9in',
       'chapter-number-size': '20pt', 'chapter-title-size': '28pt', 'chapter-space-above': 2, 'chapter-space-below': 2,
-      'drop-caps': false, 'old-style-numbers': false, 'scene-break': '*  *  *', 'scene-break-size': '16pt', 'back-matter-numbers': 'continue',
+      'drop-caps': false, 'old-style-numbers': false, 'scene-break': '*  *  *', 'scene-break-size': '16pt', 'header-size': '0.95em', 'back-matter-numbers': 'continue',
     },
   },
 }

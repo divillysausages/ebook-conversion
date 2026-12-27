@@ -26,9 +26,9 @@ const WRAPPERS: Record<string, string> = {
 export interface WriterOptions {
   pictures: Map<string, Picture>
   settings: Settings
-  /** Lines and words in the opening of a chapter. */
+  /** Lines and words in the opening of a chapter, or all the words on its first line. */
   dropCap: number
-  smallCaps: number
+  smallCaps: number | 'line'
   /** Whether there's an ornament between scenes, or just space. */
   breaks: boolean
   /** Every id that something can link to. */
@@ -173,38 +173,39 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
         if (!['BlockQuote', 'Div'].includes(node.t) && !loneImage(node)) opened = true
         continue
       }
-      const start = opened ? undefined : dropCap ? withDropCap(nodes.slice(i)) : smallCaps ? { code: `p(${next()}, indent: false, ${withSmallCaps(node.c)})`, used: 1 } : undefined
-      opened = true
+      const start = !opened && dropCap ? withDropCap(nodes.slice(i)) : undefined
       if (start) {
         lines.push(start.code)
         i += start.used - 1
-      } else lines.push(`p(${next()}${first || !indent ? ', indent: false' : ''}${hasLongWord(node) ? ', justify: false' : ''}, ${inlines(node.c)})`)
+      } else lines.push(`p(${next()}${first || !indent ? ', indent: false' : ''}${hasLongWord(node) ? ', justify: false' : ''}, ${!opened && smallCaps ? withSmallCaps(node.c) : inlines(node.c)})`)
+      opened = true
       first = false
     }
     return lines.join('\n')
   }
 
-  const capitals = (words: Node[][]) => words.map((word, i): Node[] => i < smallCaps ? [{ t: 'SmallCaps', c: word }] : word)
+  const isBreak = ([node]: Node[]) => node!.t === 'LineBreak'
+  const list = (words: Node[][]) => `(${words.map(word => `${isBreak(word) ? 'none' : inlines(word)},`).join(' ')})`
 
-  function withSmallCaps(nodes: Node[]): string {
-    const words = capitals(splitWords(nodes, smallCaps))
-    return sequence(words.flatMap((word, i) => i ? ['" "', inlines(word)] : [inlines(word)]))
+  /** The opening words, as far as they're on the first line. Only Typst knows how many words fit on it. */
+  function capitals(words: Node[][]): Node[][] {
+    const end = words.findIndex(isBreak)
+    return smallCaps === 'line' ? words : words.map((word, i) => i < smallCaps && (end < 0 || i < end) ? [{ t: 'SmallCaps', c: word }] : word)
   }
+
+  const withSmallCaps = (nodes: Node[]) => `${smallCaps === 'line' ? 'opening-line' : 'joined'}(${list(capitals(splitWords(nodes, 40)))})`
 
   /** The paragraphs that go beside a drop cap: enough of them to fill its height. */
   function withDropCap(nodes: Node[]): { code: string, used: number } | undefined {
-    const [, quote, letter] = /^([“‘«„»‹"'¿¡]{0,2}\u202F?)(\p{L})/u.exec(plainText(nodes[0]!.c)) ?? []
+    const [, quote, letter] = /^([“‘«„»‹"'¿¡]{0,2}\u202F?)(\p{L}\s?)/u.exec(plainText(nodes[0]!.c)) ?? []
     if (!letter) return undefined
     const paragraphs: string[] = []
     const enough = (dropCap + 1) * 14
     for (let found = 0; found < enough && paragraphs.length <= dropCap;) {
       const node = nodes[paragraphs.length]
       if (!node || node.t !== 'Para' || loneImage(node)) break
-      const words = splitWords(paragraphs.length ? node.c : dropStart(node.c, (quote ?? '').length + 1), enough)
-      const styled = paragraphs.length ? words : capitals(words)
-      const start = styled.slice(0, enough).map(word => `${inlines(word)},`).join(' ')
-      const rest = styled.length > enough ? sequence(['" "', inlines(styled[enough]!)]) : 'none'
-      paragraphs.push(`((${start}), ${rest})`)
+      const words = splitWords(paragraphs.length ? node.c : dropStart(node.c, (quote + letter).length, true), enough)
+      paragraphs.push(list(paragraphs.length ? words : capitals(words)))
       found += words.length
     }
     return { code: `drop-cap(${typst(quote || null)}, ${string(letter)}, (${paragraphs.join(', ')},))`, used: paragraphs.length }
@@ -216,7 +217,7 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
 /** Web addresses don't break well, which would leave big holes in justified lines. */
 const hasLongWord = (node: Node) => /https?:|www\.|[^\s\u2013\u2014-]{24}/.test(plainText([node]))
 
-/** Splits text at its first spaces, keeping the formatting. The last item is whatever is left after `limit` words. */
+/** Splits text at its first spaces, keeping the formatting. Line breaks are items too. The last one is whatever is left after `limit` items. */
 function splitWords(nodes: Node[], limit: number): Node[][] {
   const words: Node[][] = [[]]
   const add = (nodes: Node[], wrap: (inside: Node[]) => Node[]) => {
@@ -232,6 +233,7 @@ function splitWords(nodes: Node[], limit: number): Node[][] {
           left = left.slice(space + 1)
         }
       } else if (node.t in WRAPPERS && words.length <= limit) add(node.c, inside => wrap([{ t: node.t, c: inside }]))
+      else if (node.t === 'LineBreak' && words.length < limit) words.push([node], [])
       else words.at(-1)!.push(...wrap([node]))
     })
   }

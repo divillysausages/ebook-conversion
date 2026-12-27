@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { after, before, suite, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { chromium, firefox, webkit, type BrowserContext, type Download, type Page } from 'playwright-core'
+import { chromium, firefox, webkit, type BrowserContext, type Download, type Locator, type Page } from 'playwright-core'
 import { preview, type PreviewServer } from 'vite'
 import { host } from '../../cli/host.ts'
 import { drawPng } from '../../core/__tests__/png.ts'
@@ -68,12 +68,8 @@ const chooseFiles = (...files: { name: string, bytes: Uint8Array | string }[]) =
 /** Back to the start page, wherever the last test ended. */
 const home = async () => await page.locator('.editor').count() ? click('All books') : undefined
 const title = () => page.getByLabel('Title', { exact: true })
+/** The message is there from the moment that something changes. */
 const pagesReady = () => page.waitForFunction(() => !document.querySelector('.busy') && document.querySelector('.page canvas'), undefined, { timeout: 40_000 })
-/** Waits for a change to be picked up as well, which takes a moment. */
-const updated = async () => {
-  await page.waitForTimeout(800)
-  await pagesReady()
-}
 const save = async (name: string): Promise<{ name: string, bytes: Uint8Array }> => {
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 40_000 }), click(name)]) as [Download, void]
   return { name: download.suggestedFilename(), bytes: new Uint8Array(readFileSync(await download.path())) }
@@ -117,7 +113,7 @@ suite('The page', () => {
     await title().fill('Three Cases')
     await page.getByLabel('Author', { exact: true }).fill('John Watson')
     await page.getByRole('button', { name: /^Move The Five Orange Pips/ }).press('ArrowUp')
-    await updated()
+    await pagesReady()
     const { name, bytes } = await save('Download EPUB')
     assert.equal(name, 'Three Cases.epub')
     assert.deepEqual(contents(bytes).slice(0, 4), ['Chapter One: The Red-Headed League', 'Chapter Two: The Five Orange Pips', 'Chapter Three: A Case of Identity', 'About the Author'])
@@ -133,18 +129,27 @@ suite('The page', () => {
     await page.waitForTimeout(100)
     await page.mouse.up()
     assert.deepEqual(await chapters(), NAMES)
-    await updated()
+    await pagesReady()
+  })
+
+  test('says at once that it\'s updating the pages, until the new ones are there', async () => {
+    const old = (await page.locator('.page canvas').first().elementHandle())!
+    await page.getByText('Classic', { exact: true }).click()
+    assert.equal(await page.locator('.busy').innerText(), 'Updating the pages')
+    assert.deepEqual([await page.locator('.outdated').count(), await old.isVisible()], [1, true])
+    await pagesReady()
+    assert.deepEqual([await page.locator('.outdated').count(), await old.isVisible()], [0, false])
   })
 
   test('remembers the settings, but needs the folder again after a reload', async () => {
-    await page.getByText('Classic', { exact: true }).click()
-    await updated()
+    await page.getByLabel('Margins and lines').check()
     await page.reload()
     await page.getByText('Add the text again').waitFor()
     assert.equal(await page.getByLabel('Author', { exact: true }).inputValue(), 'John Watson')
     await chooseFolder(folder)
     await pagesReady() // Without another download
     assert.ok(await page.getByRole('radio', { name: /^Classic/ }).isChecked())
+    assert.ok(await page.getByLabel('Margins and lines').isChecked())
     assert.equal(await page.getByRole('button', { name: 'Three Cases' }).count(), 0)
   })
 
@@ -162,7 +167,7 @@ suite('The page', () => {
     await page.getByText('Left out of the book').waitFor()
     await click('Go back to mine')
     assert.equal(await title().inputValue(), 'Three Cases')
-    await updated()
+    await pagesReady()
   })
 
   test('keeps working without a connection', async () => {
@@ -173,7 +178,7 @@ suite('The page', () => {
     await entry.waitFor({ state: 'detached' })
     await click('Put back')
     await entry.waitFor({ state: 'attached' })
-    await updated()
+    await pagesReady()
     // It has a PNG on the back, and there were none before
     for (const name of ['EPUB', 'PDF', 'PDF for print', 'Cover for print']) assert.ok((await save(`Download ${name}`)).bytes.length > 1000, name)
     await browser.setOffline(false)
@@ -238,16 +243,45 @@ suite('The page', () => {
     await page.getByText('It should be a length, such as 0.5in or 12mm.').waitFor()
     await margin.fill('25mm')
     await margin.press('Tab')
-    await updated()
+    await pagesReady()
     assert.equal(await page.getByText('It should be a length').count(), 0)
     await page.getByRole('button', { name: /^Inside margin.*go back/ }).click()
     assert.equal(await margin.inputValue(), 'auto')
     await page.getByLabel('Page size', { exact: true }).selectOption('Something else')
     await page.getByLabel('Page size: something else').fill('120x180mm')
     await page.getByLabel('Page size: something else').press('Tab')
-    await updated()
+    await pagesReady()
     const { bytes } = await save('Download PDF')
     assert.match(Buffer.from(bytes).toString('latin1'), /MediaBox ?\[0 0 340\.15\d* 510\.2/)
+  })
+
+  test('shows each page in its own proportions, with the margins and the lines if you want', async () => {
+    const guides = page.getByLabel('Margins and lines')
+    const drawn = () => page.locator('.page:not(.blank)').evaluateAll(pages => pages.map(page => ({ shape: page.clientWidth / page.clientHeight, guides: page.querySelectorAll('svg').length })))
+    const check = (pages: Awaited<ReturnType<typeof drawn>>, shape: number, guides: number) => assert.ok(pages.length && pages.every(page => Math.abs(page.shape - shape) < 0.005 && page.guides === guides), JSON.stringify(pages))
+    await guides.uncheck()
+    check(await drawn(), 120 / 180, 0)
+    // Whoever chooses the grid wants to see it
+    await page.getByLabel('Bottoms of pages', { exact: true }).selectOption('On a line grid')
+    await pagesReady()
+    assert.ok(await guides.isChecked())
+    check(await drawn(), 120 / 180, 1)
+    await page.getByLabel('Go to page', { exact: true }).fill('1')
+    await page.locator('.page.blank').waitFor()
+    check(await drawn(), 1600 / 2560, 0) // The cover
+  })
+
+  test('has the settings of the drop cap next to each other, and turns off what makes no difference', async () => {
+    await page.getByText('Chapter openings', { exact: true }).click()
+    const [height, font, words] = ['Drop cap height, in lines', 'Drop cap font', 'Opening words in small capitals'].map(label => page.getByLabel(label, { exact: true })) as [Locator, Locator, Locator]
+    const [left, right] = [(await height.boundingBox())!, (await font.boundingBox())!]
+    assert.ok(Math.abs(left.y - right.y) < 2 && left.x + left.width < right.x, JSON.stringify([left, right]))
+    const usable = async () => [await height.isEnabled(), await font.isEnabled(), await words.isEnabled()]
+    assert.deepEqual(await usable(), [true, true, true])
+    await page.getByLabel('Start chapters with a drop cap', { exact: true }).uncheck()
+    await page.getByLabel('Opening line in small capitals', { exact: true }).check()
+    assert.deepEqual(await usable(), [false, false, false])
+    await pagesReady()
   })
 
   test('sends nothing anywhere', () => {

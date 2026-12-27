@@ -20,7 +20,6 @@
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
 
-
   function optionsFor({ key, type, options }: Setting): [string, string][] | undefined {
     if (type === 'font') return [...key === 'font' ? [] : [['', 'Same as the text']] as [string, string][], ...fonts.map((font): [string, string] => {
       const { summary } = FAMILIES.find(({ family }) => family === font) ?? {}
@@ -31,12 +30,16 @@
   }
 </script>
 
+{#snippet list(settings: Setting[])}
+  <div class="fields">{#each settings as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}</div>
+{/snippet}
+
 {#snippet fields(settings: Setting[])}
-  {#each settings.filter(({ more }) => !more) as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}
+  {@render list(settings.filter(({ more }) => !more))}
   {#if settings.some(({ more }) => more)}
     <details class="extra">
       <summary>More options</summary>
-      {#each settings.filter(({ more }) => more) as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}
+      {@render list(settings.filter(({ more }) => more))}
     </details>
   {/if}
 {/snippet}
@@ -44,7 +47,7 @@
 {#snippet downloads()}
   <span>Download</span>
   {#each [['epub', 'EPUB'], ['pdf', 'PDF'], ['print', 'PDF for print'], ['cover', 'Cover for print']] as const as [kind, label] (kind)}
-    <button class="main" aria-label="Download {label}" disabled={studio.engines !== 'ready' || !(kind === 'epub' ? studio.overview : studio.pdf)} onclick={() => studio.save(kind)}>{label}</button>
+    <button class="main" aria-label="Download {label}" disabled={studio.engines !== 'ready' || !(kind === 'epub' ? studio.overview : studio.pdf) || !!studio.saving} onclick={() => studio.save(kind)}>{label}</button>
   {/each}
 {/snippet}
 
@@ -93,7 +96,7 @@
       <h2>Keep your settings</h2>
       <p>This browser remembers the settings of this book, although Safari forgets them if you stay away for a week. To be sure you never lose them, or to use them on another device, download them as a file called book.yaml and put it in your book's folder. They're used whenever you add that folder here.</p>
       {#if studio.staleBookFile}<p class="notice">The book.yaml in your folder doesn't have your latest changes. Replace it with this one, or you'll lose them the next time you add the folder.</p>{/if}
-      <button onclick={() => studio.save('yaml')}>Download book.yaml</button>
+      <button onclick={() => studio.saveBookFile()}>Download book.yaml</button>
     </section>
   </div>
 
@@ -136,11 +139,21 @@
       </div>
     {:else if studio.pdf}
       {#await import('./Pages.svelte') then { default: Pages }}
-        <div class="pages"><Pages {...studio.pdf} /></div>
+        <div class="pages"><Pages made={studio.pdf} /></div>
+      {:catch}
+        <!-- Nothing will be drawn, so nobody should wait for it -->
+        <div class="card" role="alert" {@attach () => studio.drew(studio.pdf!)}><p>A part of this page didn't load, so it can't show your book. Reload it to try again. Your settings are safe.</p></div>
       {/await}
     {/if}
-    {#if studio.busy}<p class={['busy', { first: !studio.pdf }]} role="status"><span class="spinner"></span>{studio.busy}</p>{/if}
   </div>
+
+  {#if studio.status}
+    <div class="busy" role="status">
+      <span class="spinner"></span>{studio.status}
+      <!-- As far as it should be by now, going by how long the last change took. It slows down if this one takes longer. -->
+      {#if studio.outdated && studio.took && !studio.saving}{#key studio.changes}<span class="progress" style:animation-duration="{3 * studio.took}ms"></span>{/key}{/if}
+    </div>
+  {/if}
 
   <nav aria-label="View">
     <button aria-pressed={view === 'pages'} onclick={() => view = 'pages'}>Pages</button>
@@ -183,8 +196,16 @@
     gap: 0.6em;
   }
 
+  .fields {
+    align-items: end;
+    column-gap: 1em;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .settings {
     border-right: 1px solid var(--line);
+    grid-area: 2 / 1;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 1.2em 1.2em 3em;
@@ -255,6 +276,7 @@
     background: var(--desk);
     display: flex;
     flex-direction: column;
+    grid-area: 2 / 2;
     min-width: 0;
     overflow-y: auto;
     position: relative;
@@ -313,36 +335,59 @@
     width: 100%;
   }
 
+  /* In front of the pages */
   .busy {
     align-items: center;
     background: #ffffff;
-    border-radius: 2em;
-    box-shadow: 0 1px 6px rgb(0 0 0 / 20%);
+    border-radius: 10px;
+    box-shadow: 0 3px 20px rgb(0 0 0 / 30%);
     display: flex;
-    gap: 0.6em;
-    padding: 0.4em 1em;
-    position: absolute;
-    right: 1rem;
-    top: 0.8rem;
-  }
-
-  .busy.first {
-    inset: 50% auto auto 50%;
-    translate: -50% -50%;
+    font-size: 1.25em;
+    gap: 0.7em;
+    grid-area: 2 / 2;
+    overflow: hidden;
+    padding: 0.9em 1.4em;
+    place-self: center;
+    position: relative;
+    z-index: 1;
   }
 
   .spinner {
     animation: spin 0.9s linear infinite;
-    border: 3px solid var(--line);
+    border: 4px solid var(--line);
     border-radius: 50%;
     border-top-color: var(--pink);
-    height: 1.1em;
-    width: 1.1em;
+    flex: none;
+    height: 1.5em;
+    width: 1.5em;
+  }
+
+  .progress {
+    animation: progress linear forwards;
+    background: var(--pink);
+    height: 5px;
+    inset: auto 0 0;
+    position: absolute;
+    transform-origin: left;
   }
 
   @keyframes spin {
     to {
       rotate: 1turn;
+    }
+  }
+
+  @keyframes progress {
+    from {
+      scale: 0 1;
+    }
+
+    33% {
+      scale: 0.85 1;
+    }
+
+    to {
+      scale: 0.98 1;
     }
   }
 
@@ -384,6 +429,19 @@
 
     [data-view='settings'] .desk, [data-view='pages'] .settings {
       display: none;
+    }
+
+    .desk, .busy {
+      grid-area: 2 / 1;
+    }
+
+    /* Out of the way of the settings, but close to the button for the pages */
+    [data-view='settings'] .busy {
+      border-radius: 0;
+      font-size: 1em;
+      justify-content: center;
+      padding: 0.7em;
+      place-self: end stretch;
     }
 
     nav {

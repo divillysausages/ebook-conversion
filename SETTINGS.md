@@ -126,16 +126,17 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `chapter-number-position` | Where the number goes. | `above` (on its own line, above the title), `beside` (on the same line as the title) | `above` |
 | `chapter-title-size` | Title size. | A size, such as `11pt` | `26pt` |
 | `chapter-title-style` | Title style. | `regular`, `bold`, `italic`, `small-caps` (small capitals), `capitals` | `bold` |
-| `drop-caps` | Start chapters with a drop cap. A large first letter. | `true` or `false` | `true` |
 | `chapter-space-above` | Space above the title, in lines. | 0 to 30 | `6` |
 | `chapter-space-below` | Space below the title, in lines. | 0 to 30 | `4` |
+| `drop-caps` | Start chapters with a drop cap. A large first letter. | `true` or `false` | `true` |
+| `drop-cap-lines` | Drop cap height, in lines. | 2 to 6 | `3` |
+| `drop-cap-font` | Drop cap font. Leave it empty to use the same font as the text. | The name of a font |  |
+| `opening-line-small-caps` | Opening line in small capitals. The whole first line of each chapter, instead of a number of words. | `true` or `false` | `false` |
+| `opening-small-caps` | Opening words in small capitals. How many words of the first line to set in small capitals. Some fonts don't have them. | 0 to 12 | `0` |
 | `chapter-font` | Title font. Leave it empty to use the same font as the text. | The name of a font |  |
 | `chapter-align` | Title position. | `center` (centred), `left`, `right` | `center` |
 | `chapter-number-size` | Number size. | A size, such as `11pt` | `18pt` |
 | `chapter-number-dashes` | Dashes around the number. — Chapter One — | `true` or `false` | `true` |
-| `drop-cap-lines` | Drop cap height, in lines. | 2 to 6 | `3` |
-| `drop-cap-font` | Drop cap font. Leave it empty to use the same font as the text. | The name of a font |  |
-| `opening-small-caps` | Opening words in small capitals. How many words of the first line to set in small capitals. Some fonts don't have them. | 0 to 12 | `0` |
 
 ## Scene breaks
 
@@ -151,19 +152,23 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `header-left-page` | Top of left-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `title` |
 | `header-right-page` | Top of right-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `chapter` |
 | `page-numbers` | Page numbers. | `bottom-center` (bottom, centred), `bottom-outside` (bottom, outside edge), `top-outside` (top, outside edge), `none` | `bottom-center` |
+| `header-size` | Size of the text. Of the headers, footers and page numbers. 0.85em is 85% of the size of the book's text. Or give a size, such as 8pt. | A size, such as `11pt` | `0.85em` |
 | `header-align` | Header position. | `center` (centred), `outside` (outside edge), `inside` (inside edge) | `center` |
 | `header-style` | Header style. | `regular`, `italic`, `small-caps` (small capitals), `capitals` | `regular` |
 | `footer-left-page` | Bottom of left-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `none` |
 | `footer-right-page` | Bottom of right-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `none` |
+| `header-from-top` | Space above the headers. From the edge of the page, such as 0.4in. "auto" keeps them two lines above the text, or a little closer if the margin is small. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
+| `footer-from-bottom` | Space below the footers. From the edge of the page, such as 0.6in. "auto" keeps them two and a half lines below the text, or a little closer if the margin is small. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 | `front-matter-numbers` | Page numbers before chapter one. | `none`, `roman` (i, ii, iii) | `none` |
 | `back-matter-numbers` | Page numbers after the last chapter. | `none`, `continue` (keep counting) | `none` |
 
-## Title and contents pages
+## Title, copyright and contents pages
 
 | Setting | What it does | Values | Standard |
 | --- | --- | --- | --- |
 | `title-page` | Title page. | `true` or `false` | `true` |
 | `half-title-page` | Half-title page. A first page with just the title, as many printed novels have. | `true` or `false` | `false` |
+| `copyright-position` | Copyright text. | `bottom` (at the bottom of the page), `top` (at the top of the page) | `bottom` |
 | `contents-page` | Contents page. Every entry links to its chapter. E-books always have a table of contents in the reader's menu. | `true` or `false` | `true` |
 | `contents-extras` | List front and back matter too. | `true` or `false` | `true` |
 | `contents-dots` | Dots before the page numbers. | `true` or `false` | `false` |
