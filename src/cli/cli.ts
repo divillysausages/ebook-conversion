@@ -106,7 +106,8 @@ async function run() {
 
   const now = process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date()
   const both = !values.epub && !values.pdf
-  const name = join(values.out, fileName(book.settings.title))
+  // Without #, as GitHub's command for making releases would take the rest of the name for a label
+  const name = join(values.out, fileName(book.settings.title.replaceAll('#', '')))
   const skipped = [...book.skipped]
   const notes = [...found?.problems ?? [], ...book.notes]
   await mkdir(values.out, { recursive: true })
