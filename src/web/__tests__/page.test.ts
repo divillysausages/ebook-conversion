@@ -9,6 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { chromium, firefox, webkit, type BrowserContext, type Download, type Page } from 'playwright-core'
 import { preview, type PreviewServer } from 'vite'
 import { host } from '../../cli/host.ts'
+import { drawPng } from '../../core/__tests__/png.ts'
 import type { Files } from '../../core/files.ts'
 import { createConverter } from '../../core/index.ts'
 import { findBookFile } from '../../core/settings.ts'
@@ -42,6 +43,7 @@ before(async () => {
     writeFileSync(join(folder, path), text)
   }
   cpSync(join(SAMPLE, 'cover.jpg'), join(folder, 'cover.jpg'))
+  writeFileSync(join(folder, 'back-cover.png'), drawPng(2400, 3840, () => [90]))
   server = await preview({ preview: { port: 0 }, logLevel: 'error' })
   // With a profile, as an ordinary window has, so that a reload doesn't forget everything
   browser = await (channel ? chromium : { chromium, firefox, webkit }[NAME]!).launchPersistentContext(join(temporary, 'profile'), { channel, viewport: { width: 1280, height: 900 } })
@@ -87,9 +89,8 @@ suite('The page', () => {
     assert.deepEqual(requests.filter(({ url }) => url.endsWith('.bin')), [])
     await click('Download them and make my book')
     await pagesReady()
-    // Pandoc and Typst, and then only what the images of this book need
     const names = requests.map(({ url }) => /([a-z-]+)-.{8}\.bin$/.exec(url)?.[1]).filter(Boolean)
-    assert.deepEqual(names.sort(), ['jpeg-decoder', 'jpeg-encoder', 'pandoc', 'typst'])
+    assert.deepEqual(names.sort(), ['jpeg-decoder', 'jpeg-encoder', 'pandoc', 'png-decoder', 'typst', 'webp-decoder'])
   })
 
   test('makes exactly the same book as the command line', async () => {
@@ -164,7 +165,7 @@ suite('The page', () => {
     await updated()
   })
 
-  test('keeps showing your changes without a connection', async () => {
+  test('keeps working without a connection', async () => {
     const entry = page.getByLabel('Go to', { exact: true }).locator('option', { hasText: 'A Case of Identity' })
     await browser.setOffline(true)
     await page.locator('ol .name', { hasText: 'A Case of Identity' }).click()
@@ -172,6 +173,9 @@ suite('The page', () => {
     await entry.waitFor({ state: 'detached' })
     await click('Put back')
     await entry.waitFor({ state: 'attached' })
+    await updated()
+    // It has a PNG on the back, and there were none before
+    for (const name of ['EPUB', 'PDF', 'PDF for print', 'Cover for print']) assert.ok((await save(`Download ${name}`)).bytes.length > 1000, name)
     await browser.setOffline(false)
   })
 

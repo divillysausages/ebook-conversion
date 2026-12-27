@@ -20,8 +20,9 @@ export interface Overview {
 
 const PROGRAMS = import.meta.glob<string>('./engines/*.bin', { query: '?url', import: 'default', eager: true })
 const urlOf = (name: string) => new URL(PROGRAMS[`./engines/${name}.bin`]!, import.meta.url).href
-/** The two that are too large to download without asking. */
-const ENGINES = ['pandoc', 'typst'].map(urlOf)
+/** Pandoc and Typst are too large to download without asking. The small ones, which read and write images, come along. */
+const LARGE = ['pandoc', 'typst'].map(urlOf)
+const ENGINES = Object.values(PROGRAMS).map(url => new URL(url, import.meta.url).href)
 const FONTS = import.meta.glob<string>('../../fonts/*/*.{ttf,otf}', { query: '?url', import: 'default', eager: true })
 const CACHE = 'ebook-conversion'
 
@@ -39,12 +40,15 @@ async function fetchOrExplain(url: string): Promise<Response> {
   return response
 }
 
-const unpack = async (file: Blob | Response) => WebAssembly.compile(decompress(new Uint8Array(await file.arrayBuffer())) as Uint8Array<ArrayBuffer>)
+async function program(name: string): Promise<WebAssembly.Module> {
+  const file = await stored(urlOf(name)) ?? await fetchOrExplain(urlOf(name))
+  return WebAssembly.compile(decompress(new Uint8Array(await file.arrayBuffer())) as Uint8Array<ArrayBuffer>)
+}
 
 const converter = createConverter({
-  pandoc: async () => unpack((await stored(ENGINES[0]!))!),
-  typst: async () => unpack((await stored(ENGINES[1]!))!),
-  codec: async name => unpack(await fetchOrExplain(urlOf(name))),
+  pandoc: () => program('pandoc'),
+  typst: () => program('typst'),
+  codec: program,
   font: async path => new Uint8Array(await (await fetchOrExplain(FONTS[`../../fonts/${path}`]!)).arrayBuffer()),
 })
 
@@ -66,7 +70,9 @@ function overview({ settings, sections, pictures, fonts, skipped, notes }: Book)
 
 const api = {
   async hasEngines(): Promise<boolean> {
-    return (await Promise.all(ENGINES.map(stored))).every(Boolean)
+    const here = (await Promise.all(LARGE.map(stored))).every(Boolean)
+    if (here) void api.download().catch(() => {}) // The small ones weren't always there. If this fails, they're fetched when they're needed.
+    return here
   },
   /** Fetches whichever engines aren't here yet. */
   async download(): Promise<void> {
