@@ -1,0 +1,22 @@
+# Makes the sample book and attaches it to a release, as a repo with a real book in it would.
+name: Sample book
+
+on:
+  push:
+    branches: [main]
+    paths: [sample/**]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  book:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: ./
+        with:
+          folder: sample

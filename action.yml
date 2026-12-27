@@ -1,0 +1,77 @@
+name: Markdown or Word to EPUB and PDF
+description: Turns a folder of chapters into an EPUB and a PDF, and attaches them to a release
+branding:
+  icon: book-open
+  color: purple
+
+inputs:
+  folder:
+    description: The folder with the chapters
+    required: true
+  tag:
+    description: The tag of the release to attach the book to, which is made if it isn't there. Without it, every run makes a new release, named after the folder and the date.
+
+outputs:
+  files:
+    description: The folder with the finished EPUB and PDF
+    value: ${{ steps.book.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+
+    - name: Get the converter
+      id: converter
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.action_repository }}
+        REF: ${{ github.action_ref }}
+      run: |
+        path=$GITHUB_ACTION_PATH
+        # GitHub downloads actions without what's in Git LFS, which is where the fonts are. Only "uses: ./" has no ref.
+        if [ -n "$REF" ]; then
+          path=$RUNNER_TEMP/ebook-conversion
+          git init --quiet "$path"
+          cd "$path"
+          git lfs install --local
+          git remote add origin "$GITHUB_SERVER_URL/$REPOSITORY"
+          git fetch --quiet --depth 1 origin "$REF"
+          git checkout --quiet --force FETCH_HEAD
+        fi
+        cd "$path"
+        npm ci --omit=dev
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+
+    - name: Make the book
+      id: book
+      shell: bash
+      env:
+        CONVERTER: ${{ steps.converter.outputs.path }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        files=$(mktemp -d "$RUNNER_TEMP/book-XXXX")
+        # The time of the commit, so that the same commit always gives exactly the same book
+        export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+        node "$CONVERTER/src/cli/cli.ts" "$FOLDER" --out "$files"
+        echo "files=$files" >> "$GITHUB_OUTPUT"
+
+    - name: Attach it to a release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FOLDER: ${{ inputs.folder }}
+        FILES: ${{ steps.book.outputs.files }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        title="$(basename "$FILES"/*.epub .epub), $(date -u '+%-d %B %Y')"
+        name=$(basename "$(realpath "$FOLDER")" | tr -cs '[:alnum:]\n' '-' | sed 's/^-//; s/-$//')
+        tag=${TAG:-${name:-book}-$(date -u +%Y-%m-%d)-$GITHUB_RUN_NUMBER}
+        if gh release view "$tag" > /dev/null 2>&1; then
+          gh release upload "$tag" "$FILES"/* --clobber
+          gh release edit "$tag" --title "$title"
+        else
+          gh release create "$tag" "$FILES"/* --title "$title" --target "$GITHUB_SHA" --notes "Made from $FOLDER."
+        fi

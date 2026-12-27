@@ -1,6 +1,6 @@
 // Whole books, made with the real Pandoc and Typst.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
 import { EpubCheck } from '@likecoin/epubcheck-ts'
 import { strFromU8, strToU8, unzipSync } from 'fflate'
@@ -27,7 +27,14 @@ const read = (contents: Record<string, string | Uint8Array>, yaml = '') => conve
 const outline = (book: Book) => book.sections.map(({ kind, number, title }) => [kind, number, plainText(title)].filter(part => part !== undefined && part !== '').join(' '))
 const words = (book: Book) => book.sections.map(({ blocks }) => blocks.map(block => plainText([block])).join('|'))
 
+let made = 0
+
+/** GitHub also runs the official EPUBCheck on all of these. It needs Java, so it isn't part of the tests. */
 async function check(epub: Uint8Array) {
+  if (process.env.EPUBS) {
+    mkdirSync(process.env.EPUBS, { recursive: true })
+    writeFileSync(`${process.env.EPUBS}/${++made}.epub`, epub)
+  }
   const { messages } = await EpubCheck.validate(epub)
   assert.deepEqual(messages.filter(({ severity }) => ['fatal', 'error', 'warning'].includes(severity)), [])
   return Object.fromEntries(Object.entries(unzipSync(epub)).map(([path, bytes]) => [path, strFromU8(bytes)]))
@@ -83,6 +90,14 @@ suite('Markdown', () => {
     const epub = await check(await converter.epub(book, NOW))
     assert.equal(Object.keys(epub).filter(path => path.startsWith('EPUB/media/')).length, 1)
     assert.ok((await converter.pdf(book, NOW)).pages > 3)
+  })
+
+  test('files that Git LFS has not fetched are explained', async () => {
+    const pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n'
+    const book = await read({ '1.md': '# Start\n\n![](map.png)', 'map.png': pointer, 'cover.jpg': pointer })
+    assert.equal(book.skipped.length, 2)
+    assert.ok(book.skipped.every(line => line.includes('Git LFS')))
+    await assert.rejects(read({ '1.docx': pointer }), /1\.docx can't be read: it's in Git LFS/)
   })
 
   test('an image that only Typst finds fault with is left out of the PDF', async () => {

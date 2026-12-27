@@ -50,6 +50,7 @@ export interface Parsed { file: string, document: Document, media: Files }
 const MARKDOWN = 'markdown-implicit_figures-tex_math_dollars-citations-example_lists-raw_tex-native_divs-native_spans-blank_before_header+autolink_bare_uris+wikilinks_title_after_pipe'
 
 export function parseFile(pandoc: Pandoc, file: string, bytes: Uint8Array, smart: boolean): Parsed {
+  if (isPointer(bytes)) throw new Error(`${file} can't be read: ${IN_LFS}`)
   if (extension(file) === 'docx') {
     const { stdout, files } = pandoc.convert({ from: 'docx+empty_paragraphs', to: 'json', 'input-files': ['in.docx'], 'extract-media': 'media' }, '', new Map([['in.docx', bytes]]))
     return { file, document: JSON.parse(stdout), media: files }
@@ -62,6 +63,11 @@ export function parseFile(pandoc: Pandoc, file: string, bytes: Uint8Array, smart
   const { stdout } = pandoc.convert({ from: MARKDOWN + (smart ? '+smart' : '-smart'), to: 'json' }, markdown)
   return { file, document: JSON.parse(stdout), media: new Map() }
 }
+
+/** Git leaves these small files in place of the real ones if they're in Git LFS and it hasn't fetched them. */
+const isPointer = (bytes: Uint8Array) => bytes.length < 1000 && decode(bytes).startsWith('version https://git-lfs')
+const IN_LFS = 'it\'s in Git LFS, and hasn\'t been downloaded. Run "git lfs pull", or add "lfs: true" to the checkout step of a GitHub Action.'
+const cantRead = (image: Uint8Array) => isPointer(image) ? IN_LFS : 'it\'s damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.'
 
 /** Most files are UTF-8. Older Windows programs write another encoding, which would garble quotes and accents. */
 function decode(bytes: Uint8Array): string {
@@ -129,7 +135,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
       const placement = placements[path!] ?? placementFrom(attr[1], path!)
       if (placement === 'leave out') return []
       const name = addPicture(path!, bytes)
-      if (!name) return skip('it\'s damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.')
+      if (!name) return skip(cantRead(bytes))
       return [{ t: 'Image', c: [[attr[0], [placement.replace(' ', '-'), ...attr[1].filter(name => name === 'captioned')], attr[2]], alt, [name, '']] }]
     }
 
@@ -194,7 +200,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   const cover = settings.cover === 'none' ? undefined : settings.cover ? findFile(settings.cover, '', source.files.keys()) : findCover(paths, used)
   if (settings.cover && settings.cover !== 'none' && !cover) skipped.push(`${settings.cover}, the cover: it isn't in the folder.`)
   const front = cover && readImage(source.files.get(cover)!)
-  if (cover && !front) skipped.push(`${cover}, the cover: it's damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.`)
+  if (cover && !front) skipped.push(`${cover}, the cover: ${cantRead(source.files.get(cover)!)}`)
   settings.cover = cover && front ? cover : ''
   return {
     settings, sections, pictures, fonts, skipped, notes,
