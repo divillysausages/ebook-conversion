@@ -96,6 +96,11 @@ input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), sel
   width: 100%;
 }
 
+/* Safari makes these taller than a text field, which shows when they're next to each other */
+select {
+  height: 2.4em;
+}
+
 input[type='checkbox'], input[type='radio'], input[type='range'] {
   accent-color: var(--pink);
 }
