@@ -24,14 +24,20 @@ export const builtIn = (name: string) => FAMILIES.find(({ family }) => family.to
 
 export interface FontDetails { family: string, smallCaps: boolean, /** Typst can only use fonts with a file for each style. */ variable: boolean }
 
-/** Reads a .ttf or .otf file (https://learn.microsoft.com/typography/opentype/spec/). Undefined if it isn't one. */
+/** Where everything is in a .ttf or .otf file (https://learn.microsoft.com/typography/opentype/spec/). */
+function openFont(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
+  const tables = new Map<string, number>()
+  for (let i = 0; i < view.getUint16(4); i++) tables.set(tag(12 + i * 16), view.getUint32(12 + i * 16 + 8))
+  return { view, tag, tables }
+}
+
+/** Undefined if it isn't a font. */
 export function readFont(bytes: Uint8Array): FontDetails | undefined {
   try {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const { view, tag, tables } = openFont(bytes)
     if (![0x00010000, 0x4F54544F, 0x74727565].includes(view.getUint32(0))) return undefined // 1.0, OTTO, true
-    const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
-    const tables = new Map<string, number>()
-    for (let i = 0; i < view.getUint16(4); i++) tables.set(tag(12 + i * 16), view.getUint32(12 + i * 16 + 8))
 
     const names = new Map<number, string>()
     const start = tables.get('name')!
@@ -54,4 +60,32 @@ export function readFont(bytes: Uint8Array): FontDetails | undefined {
   } catch {
     return undefined
   }
+}
+
+/** The code points of every character in some fonts. */
+export function charactersIn(fonts: Uint8Array[]): Set<number> {
+  const found = new Set<number>()
+  for (const { view, tables } of fonts.map(openFont)) {
+    const start = tables.get('cmap')!
+    const subtables = new Set(Array.from({ length: view.getUint16(start + 2) }, (_, i) => start + view.getUint32(start + 4 + i * 8 + 4)))
+    for (const at of subtables) {
+      const format = view.getUint16(at)
+      if (format === 4) {
+        const size = view.getUint16(at + 6) // Two bytes for each range of characters
+        for (let i = 0; i < size; i += 2) {
+          const [last, first, delta] = [view.getUint16(at + 14 + i), view.getUint16(at + 16 + size + i), view.getUint16(at + 16 + 2 * size + i)] as const
+          const glyphs = at + 16 + 3 * size + i
+          const offset = view.getUint16(glyphs)
+          for (let code = first; code <= last && code < 0xFFFF; code++) {
+            if (offset ? view.getUint16(glyphs + offset + (code - first) * 2) : (code + delta) & 0xFFFF) found.add(code)
+          }
+        }
+      } else if (format === 12) {
+        for (let i = 0; i < view.getUint32(at + 12); i++) {
+          for (let code = view.getUint32(at + 16 + i * 12); code <= view.getUint32(at + 20 + i * 12); code++) found.add(code)
+        }
+      }
+    }
+  }
+  return found
 }

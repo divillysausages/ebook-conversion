@@ -68,7 +68,7 @@ A look changes the defaults below, and your own settings change the look.
 
 ${FAMILIES.map(({ family, summary }) => `- ${family}: ${summary}`).join('\n')}
 
-To use another one, put its \`.ttf\` or \`.otf\` files in the book's folder, and use its name.
+To use another one, put its \`.ttf\` or \`.otf\` files in the book's folder, and use its name. Any font in the folder also stands in for characters that the others don't have, such as emoji.
 
 ${groups.map(([group, settings]) => `## ${group}\n\n| Setting | What it does | Values | Standard |\n| --- | --- | --- | --- |\n${settings.map(row).join('\n')}`).join('\n\n')}
 `

@@ -80,6 +80,16 @@ suite('Markdown', () => {
     assert.deepEqual(outline(book), ['chapter 1 The Start', 'chapter 2 The Long Road', 'chapter 3', 'chapter 4 Home'])
   })
 
+  test('can be in any of the encodings that Windows programs write', async () => {
+    const start = '# Café\n\n“Où ?”'
+    const utf16 = new Uint8Array(Uint16Array.from(`\uFEFF${start}`, character => character.charCodeAt(0)).buffer)
+    const ansi = Uint8Array.from('# Caf\xE9\n\n\x93O\xF9 ?\x94', character => character.charCodeAt(0))
+    for (const bytes of [start, `\uFEFF${start}`, utf16, ansi]) {
+      const book = await read({ '1.md': bytes })
+      assert.deepEqual([outline(book), words(book)], [['chapter 1 Café'], ['“Où ?”']])
+    }
+  })
+
   test('missing, broken and online images are skipped and listed, and the book is still made', async () => {
     const book = await read({
       'text/1.md': '# One\n\nBefore.\n\n![](../images/map.png)\n\n![](gone.png)\n\n![](https://example.com/x.png)\n\n![](../fake.jpg) After.\n\n![](../cut.png)',
@@ -90,6 +100,15 @@ suite('Markdown', () => {
     const epub = await check(await converter.epub(book, NOW))
     assert.equal(Object.keys(epub).filter(path => path.startsWith('EPUB/media/')).length, 1)
     assert.ok((await converter.pdf(book, NOW)).pages > 3)
+  })
+
+  test('characters that no font has are listed, unless the author adds a font that does', async () => {
+    const chapters = { '1.md': '# Messages\n\n“Привет, Zoë,” it said. \u{1F600} ♥', '2.md': '# Nothing Special\n\nCafé – naïve.' }
+    const { notes } = await converter.pdf(await read(chapters), NOW)
+    assert.equal(notes.length, 1)
+    assert.match(notes[0]!, /instead of \u{1F600} ♥ \(in Chapter One: Messages\)/u)
+    const font = new Uint8Array(readFileSync(new URL('../../../fonts/source-sans-3/Regular.otf', import.meta.url)))
+    assert.match((await converter.pdf(await read({ ...chapters, 'fonts/own.otf': font }), NOW)).notes[0]!, /instead of \u{1F600} \(/u)
   })
 
   test('files that Git LFS has not fetched are explained', async () => {
@@ -175,6 +194,10 @@ suite('Word', () => {
   test('several files make one book', async () => {
     const book = await read({ '10.docx': word([heading('The End'), paragraph('x')]), '2.docx': word([heading('The Middle'), paragraph('x')]), '1.md': '# The Start\n\nx' })
     assert.deepEqual(outline(book), ['chapter 1 The Start', 'chapter 2 The Middle', 'chapter 3 The End'])
+  })
+
+  test('says which file it can\'t open, such as one with a password', async () => {
+    await assert.rejects(read({ '1.docx': word([paragraph('x')]), '2.docx': new Uint8Array([0xD0, 0xCF, 0x11, 0xE0]) }), /2\.docx can't be read. It may be damaged, or locked with a password/)
   })
 })
 

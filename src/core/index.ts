@@ -24,10 +24,9 @@ export function createConverter(host: Host) {
 
   const loadedPandoc = () => pandoc ??= host.pandoc().then(loadPandoc)
 
-  /** Typst with the fonts of this book. */
-  function typstFor({ settings, fonts }: Book): Promise<Typst> {
+  /** Typst with the fonts of this book. The author's own also stand in for characters that the others don't have. */
+  function typstFor({ settings, fonts: own }: Book): Promise<Typst> {
     const wanted = [...new Set([settings.font, settings['chapter-font'], settings['drop-cap-font']])].filter(Boolean)
-    const own = fonts.filter(({ family }) => wanted.includes(family))
     const files = wanted.filter(name => !own.some(({ family }) => family === name)).flatMap(name => fontFiles(builtIn(name)!))
     const fallback = fontFiles(builtIn(FALLBACK)!)[0]!
     if (!files.includes(fallback)) files.push(fallback)

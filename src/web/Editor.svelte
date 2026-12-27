@@ -100,10 +100,10 @@
         {#if studio.files && studio.engines === 'ready'}<button onclick={() => studio.retry()}>Try again</button>{/if}
       </div>
     {/if}
-    {#if studio.skipped.length || studio.overview?.notes.length}
+    {#if studio.skipped.length || studio.notes.length}
       <details class="card list" open>
         <summary>{studio.skipped.length ? 'Some images were skipped' : 'Good to know'}</summary>
-        <ul>{#each [...studio.skipped, ...studio.overview?.notes ?? []] as line, i (i)}<li>{line}</li>{/each}</ul>
+        <ul>{#each [...studio.skipped, ...studio.notes] as line, i (i)}<li>{line}</li>{/each}</ul>
       </details>
     {/if}
 

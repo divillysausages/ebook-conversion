@@ -108,6 +108,7 @@ async function run() {
   const both = !values.epub && !values.pdf
   const name = join(values.out, fileName(book.settings.title))
   const skipped = [...book.skipped]
+  const notes = [...found?.problems ?? [], ...book.notes]
   await mkdir(values.out, { recursive: true })
   const chapters = book.sections.filter(({ kind }) => kind === 'chapter').length
   console.log(`${book.settings.title}${book.settings.author ? ` by ${book.settings.author}` : ''}, ${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}\n`)
@@ -117,13 +118,14 @@ async function run() {
     console.log(`  ${name}.epub  ${size(epub)}`)
   }
   if (both || values.pdf) {
-    const { pdf, pages, skipped: more } = await converter.pdf(book, now)
-    await writeFile(`${name}.pdf`, pdf)
-    skipped.push(...more)
-    console.log(`  ${name}.pdf  ${size(pdf)}, ${pages} pages`)
+    const made = await converter.pdf(book, now)
+    await writeFile(`${name}.pdf`, made.pdf)
+    skipped.push(...made.skipped)
+    notes.push(...made.notes)
+    console.log(`  ${name}.pdf  ${size(made.pdf)}, ${made.pages} pages`)
   }
   list('Skipped:', skipped)
-  list('Good to know:', [...found?.problems ?? [], ...book.notes])
+  list('Good to know:', notes)
 }
 
 const size = (bytes: Uint8Array) => bytes.length < 1e6 ? `${Math.ceil(bytes.length / 1000)} kB` : `${(bytes.length / 1e6).toFixed(1)} MB`

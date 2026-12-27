@@ -64,6 +64,7 @@ class Studio {
   error = $state('')
   notices = $state.raw<Notice[]>([])
   skipped = $state.raw<string[]>([])
+  notes = $state.raw<string[]>([])
 
   #client: Client = this.#connect()
   #timer = 0
@@ -213,7 +214,7 @@ class Studio {
   close() {
     this.#id = this.error = ''
     this.files = this.overview = this.pdf = undefined
-    this.notices = this.skipped = []
+    this.notices = this.skipped = this.notes = []
   }
 
   forget(id: string) {
@@ -309,13 +310,15 @@ class Studio {
         if (this.#id !== id) continue
         this.overview = overview
         this.skipped = overview.skipped
+        this.notes = overview.notes
         Object.assign(this.open, { title: overview.settings.title, author: overview.settings.author })
         this.#save()
         if (!this.pdf) this.busy = 'Laying out the pages'
-        const { pdf, start, skipped } = await this.#client.pdf(Date.now())
+        const { pdf, start, skipped, notes } = await this.#client.pdf(Date.now())
         if (this.#id !== id) continue
         this.pdf = { bytes: pdf as Uint8Array<ArrayBuffer>, start }
         this.skipped = [...overview.skipped, ...skipped]
+        this.notes = [...overview.notes, ...notes]
       } catch (error) {
         await this.#fail(error as Error)
       }

@@ -1,5 +1,6 @@
 // Runs Typst's WebAssembly build (typst.ts).
 import initialise, { TypstCompilerBuilder } from '@myriaddreamin/typst-ts-web-compiler'
+import { charactersIn } from './fonts.ts'
 
 /** Something the template points out, and where it ended up: on which page, and how many points from the top and left. */
 export interface Mark { kind: string, data: unknown, page: number, y: number, x: number }
@@ -11,6 +12,8 @@ export interface Layout {
 }
 
 export interface Typst {
+  /** The code points that its fonts have. */
+  characters: Set<number>
   /** Lays out /main.typ. Throws a TypstError if it can't. */
   layout(sources: Record<string, string>, images: Map<string, Uint8Array>): Layout
 }
@@ -32,6 +35,7 @@ export async function loadTypst(module: WebAssembly.Module, fonts: Uint8Array[])
   const compiler = await builder.build()
 
   return {
+    characters: charactersIn(fonts),
     layout(sources, images) {
       compiler.reset_shadow()
       for (const [path, text] of Object.entries(sources)) compiler.add_source(path, text)

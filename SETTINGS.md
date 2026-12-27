@@ -64,7 +64,7 @@ A look changes the defaults below, and your own settings change the look.
 - Source Sans 3: Without serifs. Best for titles.
 - Cormorant Garamond: Delicate and dramatic. Best for titles.
 
-To use another one, put its `.ttf` or `.otf` files in the book's folder, and use its name.
+To use another one, put its `.ttf` or `.otf` files in the book's folder, and use its name. Any font in the folder also stands in for characters that the others don't have, such as emoji.
 
 ## Book
 

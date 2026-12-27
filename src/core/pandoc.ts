@@ -38,6 +38,8 @@ const STREAMS = ['stdin', 'stdout', 'stderr', 'warnings']
 
 const REALTIME = 0
 
+export class PandocError extends Error {}
+
 export async function loadPandoc(module: WebAssembly.Module): Promise<Pandoc> {
   const args = ['pandoc.wasm', '+RTS', '-H64m', '-RTS']
   const env = ['LANG=C.UTF-8']
@@ -97,7 +99,7 @@ export async function loadPandoc(module: WebAssembly.Module): Promise<Pandoc> {
       call('convert', options)
 
       const errors = read('stderr').trim()
-      if (errors) throw new Error(`Pandoc: ${errors}`)
+      if (errors) throw new PandocError(`Pandoc: ${errors}`)
       const written = new Map<string, Uint8Array>()
       collect(root, '', (path, file) => {
         if (!files.has(path) && !STREAMS.includes(path)) written.set(path, file.data)

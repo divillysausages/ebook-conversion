@@ -2,7 +2,7 @@
 import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
 import { baseName, extension, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
-import type { Pandoc } from './pandoc.ts'
+import { PandocError, type Pandoc } from './pandoc.ts'
 import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings, languageCode } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
 
@@ -52,8 +52,13 @@ const MARKDOWN = 'markdown-implicit_figures-tex_math_dollars-citations-example_l
 export function parseFile(pandoc: Pandoc, file: string, bytes: Uint8Array, smart: boolean): Parsed {
   if (isPointer(bytes)) throw new Error(`${file} can't be read: ${IN_LFS}`)
   if (extension(file) === 'docx') {
-    const { stdout, files } = pandoc.convert({ from: 'docx+empty_paragraphs', to: 'json', 'input-files': ['in.docx'], 'extract-media': 'media' }, '', new Map([['in.docx', bytes]]))
-    return { file, document: JSON.parse(stdout), media: files }
+    try {
+      const { stdout, files } = pandoc.convert({ from: 'docx+empty_paragraphs', to: 'json', 'input-files': ['in.docx'], 'extract-media': 'media' }, '', new Map([['in.docx', bytes]]))
+      return { file, document: JSON.parse(stdout), media: files }
+    } catch (error) {
+      if (!(error instanceof PandocError)) throw error
+      throw new Error(`${file} can't be read. It may be damaged, or locked with a password. Open it in Word, and save it as a new Word document (.docx).`)
+    }
   }
   const markdown = decode(bytes)
     // Obsidian's way of adding an image
@@ -69,14 +74,17 @@ const isPointer = (bytes: Uint8Array) => bytes.length < 1000 && decode(bytes).st
 const IN_LFS = 'it\'s in Git LFS, and hasn\'t been downloaded. Run "git lfs pull", or add "lfs: true" to the checkout step of a GitHub Action.'
 const cantRead = (image: Uint8Array) => isPointer(image) ? IN_LFS : 'it\'s damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.'
 
-/** Most files are UTF-8. Older Windows programs write another encoding, which would garble quotes and accents. */
+/** Most files are UTF-8, but some Windows programs write other encodings, which would garble quotes and accents. */
 function decode(bytes: Uint8Array): string {
+  const start = bytes[0]! << 8 | bytes[1]!
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return new TextDecoder(start === 0xFFFE ? 'utf-16le' : start === 0xFEFF ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder('windows-1252').decode(bytes)
+    // Some versions of Node leave out this part of the encoding, which has the quotes and dashes (nodejs/node#56542)
+    return new TextDecoder('windows-1252').decode(bytes).replace(/[\x80-\x9F]/g, character => WINDOWS[character.charCodeAt(0) - 0x80]!)
   }
 }
+const WINDOWS = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8DŽ\x8F\x90‘’“”•–—˜™š›œ\x9DžŸ'
 
 /** The files to read, in the order of the book. */
 export function chapterFiles(files: Files, listed?: ChapterEntry[]) {

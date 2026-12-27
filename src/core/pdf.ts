@@ -1,6 +1,6 @@
 // Makes the PDF. Typst lays the book out, this reads back where everything went, and lays it out again with what a
 // typesetter would do by hand: page numbers and headers, level page bottoms, images that don't leave gaps.
-import { plainText, type Node } from './ast.ts'
+import { everyNode, plainText, type Node } from './ast.ts'
 import { builtIn } from './fonts.ts'
 import { createPages } from './pages.ts'
 import { isJustNumber, placementOf, type Book, type Section } from './read.ts'
@@ -10,7 +10,7 @@ import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
 import { chapterNumber, roman, wordsFor } from './words.ts'
 
-export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Images that Typst can't show. */ skipped: string[] }
+export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Images that Typst can't show. */ skipped: string[], /** Other things the author should know. */ notes: string[] }
 
 interface PageInfo { header: string | null, footer: string | null, number: string | null }
 
@@ -21,8 +21,9 @@ const STORY = ['chapter', 'unnumbered', 'part']
 const MOST_ROUNDS = 12
 
 export function makePdf(typst: Typst, book: Book, now: Date): Pdf {
+  const notes = missingCharacters(book, typst.characters)
   try {
-    return { ...layOut(typst, book, now), skipped: [] }
+    return { ...layOut(typst, book, now), skipped: [], notes }
   } catch (error) {
     if (!(error instanceof TypstError)) throw error
     // An image can look fine until Typst reads all of it. The book is made without it.
@@ -40,11 +41,31 @@ export function makePdf(typst: Typst, book: Book, now: Date): Pdf {
     const pictures = new Map([...book.pictures].filter(([name]) => !broken.some(([other]) => other === name)))
     const { cover: _, ...rest } = book
     const skipped = [...broken.map(([, { path }]) => path), ...cover === book.cover ? [] : [book.settings.cover]]
-    return { ...layOut(typst, { ...rest, pictures, ...cover ? { cover } : {} }, now), skipped: skipped.map(path => `${path}, in the PDF: it's damaged. Save it again as a JPEG or PNG.`) }
+    return { ...layOut(typst, { ...rest, pictures, ...cover ? { cover } : {} }, now), skipped: skipped.map(path => `${path}, in the PDF: it's damaged. Save it again as a JPEG or PNG.`), notes }
   }
 }
 
-function layOut(typst: Typst, book: Book, now: Date): Omit<Pdf, 'skipped'> {
+/** Typst prints a box for each character that no font has, such as an emoji, which is easy to miss in a long book. */
+function missingCharacters({ settings, sections }: Book, characters: Set<number>): string[] {
+  const missing = new Set<string>()
+  const places = new Set<string>()
+  const check = (place: string, text: string) => {
+    for (const character of text.normalize()) {
+      if (characters.has(character.codePointAt(0)!) || /[\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2011]/u.test(character)) continue
+      missing.add(character)
+      places.add(place)
+    }
+  }
+  check('the title page', settings.title + settings.subtitle + settings.author + settings.publisher)
+  check('the scene breaks', settings['scene-break'])
+  for (const section of sections) {
+    check(sectionName(section, settings), [...everyNode([section.title, section.blocks])].map(({ t, c }) => t === 'Str' ? c : ['Code', 'CodeBlock', 'Math'].includes(t) ? c[1] : '').join(''))
+  }
+  const some = (items: Set<string>, most: number, between: string) => [...items].slice(0, most).join(between) + (items.size > most ? ` and ${items.size - most} more` : '')
+  return missing.size ? [`The PDF has a box instead of ${some(missing, 20, ' ')} (in ${some(places, 3, ', ')}), because its fonts don't have ${missing.size > 1 ? 'them' : 'it'}. Put a font that does in the book's folder, as a .ttf or .otf file.`] : []
+}
+
+function layOut(typst: Typst, book: Book, now: Date): Omit<Pdf, 'skipped' | 'notes'> {
   const { settings, pictures, cover } = book
   const shape = measurePage(settings)
   const { main, contents, plates } = writeBook(book)
