@@ -21,3 +21,4 @@ jobs:
         with:
           folder: sample
           print: true
+          cover: true

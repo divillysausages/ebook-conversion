@@ -13,7 +13,7 @@
   const usual = $derived(complete({ look: studio.settings.look })[key])
   const value = $derived(studio.settings[key])
   /** These accept other values than the ones in the list. */
-  const open = $derived(options.length > 0 && (type !== 'choice' || key === 'page-size') && type !== 'font')
+  const open = $derived(options.length > 0 && (type !== 'choice' || key === 'page-size') && type !== 'font' && type !== 'image')
   const listed = $derived(options.some(([option]) => option === value))
   let other = $state(false)
   let wrong = $state('')

@@ -2,10 +2,11 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig, type Plugin } from 'vite'
 import { licences } from './scripts/licences.ts'
 
-/** Typst's JavaScript can load its own .wasm file. The page loads a compressed one itself, so the 28 MB one stays out. */
-const withoutRawTypst: Plugin = {
-  name: 'without-raw-typst',
-  transform: (code, id) => id.includes('typst_ts_web_compiler.mjs') ? code.replace(/new URL\([^)]*\.wasm[^)]*\)/, 'undefined') : undefined,
+/** The engines can load their own .wasm files. The page loads compressed ones itself, so the others stay out. */
+const OWN_ENGINES = ['@myriaddreamin/typst-ts-web-compiler', '@jsquash/jpeg', '@jsquash/png', '@jsquash/webp']
+const withoutRawEngines: Plugin = {
+  name: 'without-raw-engines',
+  transform: (code, id) => OWN_ENGINES.some(name => id.includes(name)) ? code.replaceAll(/new URL\([^)]*\.wasm[^)]*\)/g, 'new URL("about:blank")') : undefined,
 }
 
 /** Tells the browser that the page only talks to its own site. Only in the build, as Vite's own scripts wouldn't work. */
@@ -33,9 +34,9 @@ const licencesFile: Plugin = {
 export default defineConfig({
   root: 'src/web',
   base: './', // So that it works in any folder of any site
-  plugins: [svelte(), withoutRawTypst, securityPolicy, licencesFile],
-  worker: { format: 'es', plugins: () => [withoutRawTypst] },
-  optimizeDeps: { exclude: ['@myriaddreamin/typst-ts-web-compiler'] },
+  plugins: [svelte(), withoutRawEngines, securityPolicy, licencesFile],
+  worker: { format: 'es', plugins: () => [withoutRawEngines] },
+  optimizeDeps: { exclude: OWN_ENGINES },
   server: { fs: { allow: ['../..'] } },
   build: {
     outDir: '../../dist', emptyOutDir: true, assetsInlineLimit: 0, target: ['chrome137', 'firefox131', 'safari18.4'], chunkSizeWarningLimit: 2000,

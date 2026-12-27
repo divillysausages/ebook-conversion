@@ -6,10 +6,11 @@ import { KINDS, LOOKS, PLACEMENTS, SETTINGS, type Setting } from '../src/core/se
 const code = (value: unknown) => `\`${value}\``
 const cell = (text: string) => text.replaceAll('|', '\\|')
 
-function values({ key, type, options, min, max }: Setting): string {
+function values({ key, group, type, options, min, max }: Setting): string {
   if (type === 'toggle') return '`true` or `false`'
   if (type === 'font') return 'The name of a font'
-  if (type === 'length') return 'A length, such as `0.5in`, `12mm` or `1.5em`'
+  if (type === 'image') return 'The name of an image, or `none`'
+  if (type === 'length') return group === 'For print' ? 'A length, such as `0.5in` or `12mm`' : 'A length, such as `0.5in`, `12mm` or `1.5em`'
   if (type === 'size') return 'A size, such as `11pt`'
   if (type === 'number') return `${min} to ${max}`
   if (key === 'language') return 'The code of a language, such as `fr` or `en-GB`'

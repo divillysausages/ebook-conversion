@@ -1,7 +1,9 @@
 // Makes the PDF. Typst lays the book out, this reads back where everything went, and lays it out again with what a
 // typesetter would do by hand: page numbers and headers, level page bottoms, images that don't leave gaps.
 import { everyNode, plainText, type Node } from './ast.ts'
+import { createDrawings, PRINT_DPI, tooSmall, type Drawings, type Original } from './drawings.ts'
 import { builtIn } from './fonts.ts'
+import type { Images } from './images.ts'
 import { createPages } from './pages.ts'
 import { isJustNumber, placementOf, type Book, type Section } from './read.ts'
 import { pageSize, toPoints, type Settings } from './settings.ts'
@@ -21,64 +23,64 @@ const STORY = ['chapter', 'unnumbered', 'part']
 const MOST_ROUNDS = 12
 
 /**
- * One version is to read on a screen. The other is to print, and has what printers ask for: no links, bookmarks or
- * details of the book, bleed if it needs it, and no cover, as that's a separate file.
+ * One version is to read on a screen, so it's light. The other is to print, and has what printers ask for: sharp images,
+ * no links, bookmarks or details of the book, bleed if it needs it, and no cover, as that's a separate file.
  */
-export function makePdf(typst: Typst, whole: Book, now: Date, print: boolean): Pdf {
+export async function makePdf(typst: Typst, images: Images, whole: Book, now: Date, print: boolean): Promise<Pdf> {
   const { cover: front, ...inside } = whole
-  const book: Book = print ? inside : whole
-  const notes = missingCharacters(book, typst.characters)
-  try {
-    return { ...layOut(typst, book, now, print), skipped: [], notes }
-  } catch (error) {
-    if (!(error instanceof TypstError)) throw error
-    // An image can look fine until Typst reads all of it. The book is made without it.
-    const shows = (bytes: Uint8Array, name: string) => {
-      try {
-        typst.layout({ '/main.typ': `#image("/${name}")#metadata(())<marks>` }, new Map([[`/${name}`, bytes]])).free()
-        return true
-      } catch {
-        return false
-      }
+  let book: Book = print ? inside : whole
+  const missing = missingCharacters(textOf(book), typst.characters)
+  const skipped: string[] = []
+  for (;;) {
+    const originals = new Map<string, Original>([...book.pictures].map(([name, { path, bytes }]) => [`/images/${name}`, { path, bytes }]))
+    if (book.cover) originals.set(`/images/${book.cover.name}`, { path: book.settings.cover, bytes: book.cover.bytes })
+    const drawings = createDrawings(typst, images, originals)
+    try {
+      const { notes, ...made } = await layOut(drawings, book, now, print)
+      return { ...made, skipped, notes: [...missing, ...notes] }
+    } catch (error) {
+      // The book is made without the images that can't be read
+      const broken = error instanceof TypstError ? drawings.broken() : []
+      if (!broken.length) throw error
+      skipped.push(...broken.map(path => `${originals.get(path)!.path}, in the PDF: ${DAMAGED}`))
+      const { cover, ...rest } = book
+      const works = (name: string) => !broken.includes(`/images/${name}`)
+      book = { ...rest, pictures: new Map([...book.pictures].filter(([name]) => works(name))), ...cover && works(cover.name) ? { cover } : {} }
     }
-    const broken = [...book.pictures].filter(([name, { bytes }]) => !shows(bytes, name))
-    const cover = book.cover && shows(book.cover.bytes, book.cover.name) ? book.cover : undefined
-    if (!broken.length && cover === book.cover) throw error
-    const pictures = new Map([...book.pictures].filter(([name]) => !broken.some(([other]) => other === name)))
-    const { cover: _, ...rest } = book
-    const skipped = [...broken.map(([, { path }]) => path), ...cover === book.cover ? [] : [book.settings.cover]]
-    return { ...layOut(typst, { ...rest, pictures, ...cover ? { cover } : {} }, now, print), skipped: skipped.map(path => `${path}, in the PDF: it's damaged. Save it again as a JPEG or PNG.`), notes }
   }
 }
 
+export const DAMAGED = 'it\'s damaged. Save it again as a JPEG or PNG.'
+
+/** Everything that's printed, and where. */
+const textOf = ({ settings, sections }: Book): [place: string, text: string][] => [
+  ['the title page', settings.title + settings.subtitle + settings.author + settings.publisher],
+  ['the scene breaks', settings['scene-break']],
+  ...sections.map((section): [string, string] => [sectionName(section, settings), [...everyNode([section.title, section.blocks])].map(({ t, c }) => t === 'Str' ? c : ['Code', 'CodeBlock', 'Math'].includes(t) ? c[1] : '').join('')]),
+]
+
 /** Typst prints a box for each character that no font has, such as an emoji, which is easy to miss in a long book. */
-function missingCharacters({ settings, sections }: Book, characters: Set<number>): string[] {
+export function missingCharacters(texts: [place: string, text: string][], characters: Set<number>): string[] {
   const missing = new Set<string>()
   const places = new Set<string>()
-  const check = (place: string, text: string) => {
+  for (const [place, text] of texts) {
     for (const character of text.normalize()) {
       if (characters.has(character.codePointAt(0)!) || /[\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2011]/u.test(character)) continue
       missing.add(character)
       places.add(place)
     }
   }
-  check('the title page', settings.title + settings.subtitle + settings.author + settings.publisher)
-  check('the scene breaks', settings['scene-break'])
-  for (const section of sections) {
-    check(sectionName(section, settings), [...everyNode([section.title, section.blocks])].map(({ t, c }) => t === 'Str' ? c : ['Code', 'CodeBlock', 'Math'].includes(t) ? c[1] : '').join(''))
-  }
   const some = (items: Set<string>, most: number, between: string) => [...items].slice(0, most).join(between) + (items.size > most ? ` and ${items.size - most} more` : '')
   return missing.size ? [`The PDF has a box instead of ${some(missing, 20, ' ')} (in ${some(places, 3, ', ')}), because its fonts don't have ${missing.size > 1 ? 'them' : 'it'}. Put a font that does in the book's folder, as a .ttf or .otf file.`] : []
 }
 
-function layOut(typst: Typst, book: Book, now: Date, print: boolean): Omit<Pdf, 'skipped' | 'notes'> {
-  const { settings, pictures, cover } = book
+async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean): Promise<Omit<Pdf, 'skipped'>> {
+  const { settings } = book
   const bleed = print ? bleedFor(book) : 0
-  const shape = measurePage(settings, bleed)
+  const shape = measurePage(settings, bleed, print && settings['crop-marks'])
   const { main, contents, plates } = writeBook(book)
   const constants = `#let s = ${value(describe(book, shape, now, print))}`
-  const images = new Map([...pictures].map(([name, { bytes }]) => [`/images/${name}`, bytes]))
-  if (cover) images.set(`/images/${cover.name}`, cover.bytes)
+  const typeset = (data: string) => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
 
   const pages = createPages(shape, settings['page-bottoms'])
   let table: (PageInfo | null)[] = []
@@ -99,13 +101,23 @@ function layOut(typst: Typst, book: Book, now: Date, print: boolean): Omit<Pdf, 
     if (data === last) break
     last = data
     layout?.free()
-    layout = typst.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data }, images)
+    layout = typeset(data)
     pages.review(layout.marks)
     ;({ table, starts } = headersAndNumbers(book, layout.marks))
   }
+
+  // Now that everything is in its place, the images are the only thing that's missing
+  const placed = await drawings.sharpen(layout!.marks, print ? PRINT_DPI : settings['screen-dpi'], print)
+  if (placed.length) {
+    layout!.free()
+    layout = typeset(last)
+  }
   const pdf = layout!.pdf()
   layout!.free()
-  return { pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0 }
+  return {
+    pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0,
+    notes: print ? tooSmall(placed) : [],
+  }
 }
 
 /** What goes at the top and bottom of every page. */
@@ -149,9 +161,12 @@ function bleedFor({ settings, sections }: Book): number {
   return images.some(image => ['full page', 'double page'].includes(placementOf(image))) ? 9 : 0
 }
 
-type PageSize = ReturnType<typeof measurePage>
+/** How far the edge of the paper is from where it's cut, if there are crop marks. They stay out of the bleed. */
+export const withMarks = (bleed: number) => Math.max(bleed, 9) + 18
 
-function measurePage(settings: Settings, bleed: number) {
+type PageShape = ReturnType<typeof measurePage>
+
+export function measurePage(settings: Settings, bleed: number, marks: boolean) {
   const [width, height] = pageSize(settings['page-size'])!
   const size = toPoints(settings['font-size'])!
   const step = size * settings['line-height']
@@ -167,16 +182,18 @@ function measurePage(settings: Settings, bleed: number) {
   const distance = (usual: number, room: number) => Math.min(usual * step, Math.max(1.3 * step, room - 36))
   const bottom = height - top - textHeight
   // Bleed goes around the paper, except at the spine
+  const [cut, spineCut] = marks ? [withMarks(bleed), withMarks(bleed)] : [bleed, 0]
   return {
-    size, step, lines, inside, textWidth, outside: outside + bleed, top: top + bleed, bottom: bottom + bleed - 0.1,
-    width: width + bleed, height: height + 2 * bleed, bleed,
-    lastBaseline: top + bleed + 0.8 * size + (lines - 1) * step,
+    size, step, lines, textWidth, inside: inside + spineCut, outside: outside + cut, top: top + cut, bottom: bottom + cut - 0.1,
+    width: width + bleed, height: height + 2 * bleed, cut, slug: cut - bleed, spineSlug: spineCut, marks,
+    lastBaseline: top + cut + 0.8 * size + (lines - 1) * step,
     headerDistance: distance(2, top + 0.8 * size), footerDistance: distance(2.5, bottom + 0.2 * size),
   }
 }
 
 /** Everything the template needs to know, apart from the text. */
-function describe({ settings, sections, pictures, fonts }: Book, page: PageSize, now: Date, print: boolean) {
+export function describe(book: Book, page: PageShape, now: Date, print: boolean) {
+  const { settings, sections, pictures, fonts } = book
   const [lang, region] = settings.language.split('-')
   const size = (key: 'chapter-title-size' | 'chapter-number-size' | 'scene-break-size') => toPoints(settings[key], page.size)!
   const smallCaps = (family: string) => fonts.find(font => font.family === family)?.smallCaps ?? !['Crimson Text', 'Libre Baskerville'].includes(builtIn(family)!.family)
@@ -186,8 +203,9 @@ function describe({ settings, sections, pictures, fonts }: Book, page: PageSize,
   const breakImage = [...pictures].find(([, { path }]) => path === settings['scene-break'])
   const [numberEdge, numberSide] = settings['page-numbers'].split('-')
   return {
-    print, title: print ? null : settings.title, author: print ? [] : settings.author, description: print ? null : settings.description || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()],
+    print, title: print ? null : settings.title, author: print ? [] : settings.author, description: print ? null : book.blurb.text || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()],
     size: page.size, step: page.step, lines: page.lines, 'text-width': page.textWidth, 'page-width': page.width, 'page-height': page.height,
+    cut: page.cut, slug: page.slug, 'spine-slug': page.spineSlug, 'crop-marks': page.marks,
     inside: page.inside, outside: page.outside, top: page.top, bottom: page.bottom, 'header-distance': page.headerDistance, 'footer-distance': page.footerDistance,
     'paragraph-gap': settings['paragraph-spacing'], indent: toPoints(settings['paragraph-indent'], page.size)!,
     font: settings.font, lang, region: /^[A-Z]{2}$/.test(region ?? '') ? region : null, 'small-caps': smallCaps(settings.font),

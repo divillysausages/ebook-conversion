@@ -6,5 +6,11 @@ author: Arthur Conan Doyle
 language: en-GB
 rights: Public domain
 
+# For e-book libraries, and for the back of the cover for print
+description: |-
+  To Sherlock Holmes she is always *the* woman. I have seldom heard him mention her under any other name. In his eyes she eclipses and predominates the whole of her sex. It was not that he felt any emotion akin to love for Irene Adler. All emotions, and that one particularly, were abhorrent to his cold, precise but admirably balanced mind. He was, I take it, the most perfect reasoning and observing machine that the world has seen, but as a lover he would have placed himself in a false position.
+
+  And yet there was but one woman to him, and that woman was the late Irene Adler, of dubious and questionable memory.
+
 images:
   images/a-man-entered.jpg: full page

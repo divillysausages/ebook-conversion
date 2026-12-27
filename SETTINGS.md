@@ -74,12 +74,12 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `subtitle` | Subtitle. | Text |  |
 | `author` | Author. | Text |  |
 | `language` | Language. Decides where words are hyphenated, and the style of quote marks. | The code of a language, such as `fr` or `en-GB` | `en` |
-| `cover` | Cover image. The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses. | Text |  |
+| `cover` | Cover image. The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses. | The name of an image, or `none` |  |
 | `publisher` | Publisher. Shown at the foot of the title page. | Text |  |
 | `rights` | Copyright line. For example: © 2026 Jane Smith. Makes a copyright page if you don't have one. | Text |  |
 | `isbn` | ISBN. | Text |  |
 | `date` | Publication date. A year, or a full date like 2026-12-27. | Text |  |
-| `description` | Description. The blurb. E-book libraries show it; it isn't printed in the book. | Text |  |
+| `description` | Description. The blurb. E-book libraries show it, and it goes on the back of the cover for print. | Text |  |
 | `series` | Series. | Text |  |
 | `series-number` | Number in the series. | Text |  |
 
@@ -100,7 +100,6 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `margin-outside` | Outside margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 | `margin-top` | Top margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 | `margin-bottom` | Bottom margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
-| `bleed` | Bleed. Extra paper around the pages of the PDF for print, for images that run to the edge. "auto" adds 0.125in if there are any. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 
 ## Text
 
@@ -175,3 +174,14 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | Setting | What it does | Values | Standard |
 | --- | --- | --- | --- |
 | `image-captions` | Show captions. Prints each image's description under it. | `true` or `false` | `false` |
+| `screen-dpi` | Sharpness in the PDF for screens, in DPI. Large images are made smaller, so that the file stays light. The PDF for print always has 300. | 72 to 300 | `72` |
+
+## For print
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `paper` | Paper. Decides how wide the spine is, along with the number of pages. | `cream`, `white`, `premium-color` (premium colour) | `cream` |
+| `spine-width` | Width of the spine. "auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website. | A length, such as `0.5in` or `12mm` | `auto` |
+| `back-cover` | Image for the back cover. There's no need to set this if it's named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode. | The name of an image, or `none` |  |
+| `bleed` | Bleed. "auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it. | A length, such as `0.5in` or `12mm` | `auto` |
+| `crop-marks` | Crop marks. Amazon refuses files with them, but other printers may ask for them. | `true` or `false` | `false` |

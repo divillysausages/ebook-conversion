@@ -11,7 +11,7 @@ import { createConverter } from '../index.ts'
 import type { Book } from '../read.ts'
 import { findBookFile, LOOKS, readBookFile, SETTINGS, type BookFile } from '../settings.ts'
 import { readPdf } from './pdf.ts'
-import { png } from './png.ts'
+import { drawPng, png } from './png.ts'
 import { heading, pageBreak, paragraph, picture, table, word } from './word.ts'
 
 const NOW = new Date('2026-01-02T03:04:05Z')
@@ -80,11 +80,27 @@ suite('The sample book', () => {
     })
   }
 
+  test('has a light PDF for screens, a sharp one for print, and a cover that fits around that', async () => {
+    const book = await converter.read({ files: sample, name: 'sample' }, bookFile)
+    const [screen, print, cover] = [await converter.pdf(book, NOW), await converter.pdf(book, NOW, true), await converter.cover(book, NOW)]
+    const [onScreen, onPaper, around] = await Promise.all([screen.pdf, print.pdf, cover.pdf!].map(readPdf))
+    assert.ok(screen.pdf.length < 5e5, `${screen.pdf.length} bytes`)
+    assert.ok(onScreen!.pages.flatMap(({ images }) => images).every(({ dpi }) => Math.abs(dpi - 72) <= 1))
+    for (const { pages, fonts } of [onPaper!, around!]) {
+      assert.ok(pages.some(({ images }) => images.length) && pages.flatMap(({ images }) => images).every(({ dpi }) => dpi >= 299))
+      assert.ok(fonts.size > 0 && [...fonts.values()].every(Boolean), 'all of its fonts')
+    }
+    assert.deepEqual([around!.pages[0]!.width.toFixed(3), around!.pages[0]!.height], [(10.25 + print.pages * 0.0025).toFixed(3), 8.25])
+    assert.match(around!.pages[0]!.lines[0]!.text, /^To Sherlock Holmes she is always the woman\./)
+    assert.deepEqual([...screen.notes, ...print.notes, ...cover.skipped], [])
+    assert.equal(cover.notes.filter(note => !note.includes('spine')).length, 0)
+  })
+
   test('gives exactly the same files every time', async () => {
     const make = async () => {
       const fresh = createConverter(host)
       const book = await fresh.read({ files: sample, name: 'sample' }, bookFile)
-      return [await fresh.epub(book, NOW), (await fresh.pdf(book, NOW)).pdf]
+      return [await fresh.epub(book, NOW), (await fresh.pdf(book, NOW)).pdf, (await fresh.cover(book, NOW)).pdf!]
     }
     const [first, second] = [await make(), await make()]
     assert.deepEqual(first.map(bytes => bytes.length), second.map(bytes => bytes.length))
@@ -130,6 +146,13 @@ suite('Markdown', () => {
     assert.match((await converter.pdf(await read({ ...chapters, 'fonts/own.otf': font }), NOW)).notes[0]!, /instead of \u{1F600} \(/u)
   })
 
+  test('images inside the text itself stay the same ones, so that they aren\'t made smaller again after every change', async () => {
+    const source = { files: files({ '1.md': `# One\n\n![][map]\n\n[map]: <data:image/png;base64,${Buffer.from(drawPng(300, 200, () => [90])).toString('base64')}>` }), name: 'my-book' }
+    const [first, second] = [await converter.read(source, { settings: {} }), await converter.read(source, { settings: { justify: false } })]
+    assert.equal(first.pictures.size, 1)
+    assert.ok([...first.pictures.values()][0]!.bytes === [...second.pictures.values()][0]!.bytes)
+  })
+
   test('files that Git LFS has not fetched are explained', async () => {
     const pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n'
     const book = await read({ '1.md': '# Start\n\n![](map.png)', 'map.png': pointer, 'cover.jpg': pointer })
@@ -155,6 +178,12 @@ suite('Markdown', () => {
     assert.equal(book.sections[0]!.blocks.filter(({ t }) => t === 'HorizontalRule').length, 2)
     assert.deepEqual(book.sections[0]!.blocks.filter(({ t }) => t === 'Div').map(({ c }) => c[0][1][0]), ['center', 'right'])
     await check(await converter.epub(book, NOW))
+  })
+
+  test('the description can have italics, which e-book libraries get without the stars', async () => {
+    const book = await read({ '1.md': '# One\n\nText.' }, 'description: |-\n  1986. She said *"no"*.\n\n  He **left**.\n  - Twice')
+    const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
+    assert.match(details!, /<dc:description[^>]*>1986\. She said “no”\.\s+He left\.\s+- Twice<\/dc:description>/)
   })
 
   test('links between chapters work, and links to nowhere become words', async () => {
@@ -187,6 +216,52 @@ suite('The PDF', () => {
       const made = await converter.pdf(await read(contents, yaml), NOW, print)
       const { width, height } = (await readPdf(made.pdf)).pages.at(-1)!
       assert.deepEqual([width, height, made.bleed], [...size, size[0] > 5], yaml)
+    }
+  })
+
+  test('has images at 72 DPI for screens and 300 for print, which don\'t move anything, and says which are too small', async () => {
+    const widths = [1200, 800, 300, 100]
+    const contents = { '1.md': `# One\n\n${widths.map(width => `Text.\n\n![](${width}.png){width=2in}`).join('\n\n')}`, ...Object.fromEntries(widths.map(width => [`${width}.png`, drawPng(width, width / 2, (x, y) => [(x * y) % 256])])) }
+    const make = async (yaml: string, print: boolean) => {
+      const { pdf, notes } = await converter.pdf(await read(contents, yaml), NOW, print)
+      const { pages, fonts } = await readPdf(pdf)
+      assert.ok(fonts.size > 0 && [...fonts.values()].every(Boolean), 'all of its fonts')
+      const images = pages.flatMap(({ images }) => images)
+      return { dpi: images.map(({ dpi }) => dpi), notes, layout: [images.map(({ dpi, ...box }) => box), pages.map(({ lines }) => lines)] }
+    }
+    const [screen, sharper, print] = await Promise.all([make('', false), make('screen-dpi: 150', false), make('', true)])
+    // They're never enlarged. Print only needs new versions of the ones that are far too large.
+    assert.deepEqual([screen.dpi, sharper.dpi, print.dpi], [[72, 72, 72, 50], [150, 150, 150, 50], [300, 400, 150, 50]])
+    assert.deepEqual([sharper.layout, print.layout], [screen.layout, screen.layout])
+    assert.deepEqual([screen.notes, sharper.notes], [[], []])
+    assert.deepEqual(print.notes, ['Images look their best in print from 300 DPI. At their size on the page, these have fewer: 300.png (150 DPI, should be 600 × 300 pixels), 100.png (50 DPI, should be 600 × 300 pixels).'])
+  })
+
+  test('for print stays the same with bleed and crop marks around its pages', async () => {
+    const image = { '1.md': `# One\n\n${'Some words. '.repeat(400)}\n\n![](map.png){.full-page}\n\n${'Some words. '.repeat(400)}`, 'map.png': drawPng(150, 240, () => [90]) }
+    const make = async (yaml: string) => (await readPdf((await converter.pdf(await read(image, yaml), NOW, true)).pdf)).pages
+    const plain = await make('bleed: 0')
+    for (const [yaml, bleed, around] of [['', 9, 9], ['bleed: 0\ncrop-marks: true', 0, 27], ['crop-marks: true', 9, 27], ['bleed: 0.25in\ncrop-marks: true', 18, 36]] as const) {
+      const marks = yaml.includes('marks')
+      const pages = await make(yaml)
+      assert.equal(pages.length, plain.length)
+      pages.forEach(({ width, height, strokes, lines, images }, i) => {
+        // Pages with an even number are on the left. There's no bleed at the spine.
+        const onLeft = i % 2 > 0
+        const [left, right] = marks ? [around, around] : onLeft ? [around, 0] : [0, around]
+        assert.deepEqual([width * 72, height * 72].map(Math.round), [left + 360 + right, 576 + 2 * around], yaml)
+        const round = (n: number) => Math.round(n * 5) / 5
+        assert.deepEqual(lines.map(({ x, y, text }) => [round(x - left), round(y - around), text]), plain[i]!.lines.map(({ x, y, text }) => [round(x), round(y), text]), yaml)
+        for (const image of images) assert.ok(image.left < left - (onLeft ? bleed : 0) + 0.1 && image.right > left + 360 + (onLeft ? 0 : bleed) - 0.1 && image.bottom < around - bleed + 0.1 && image.top > around + 576 + bleed - 0.1, 'fills the bleed')
+
+        assert.equal(strokes.length, marks ? 8 : 0)
+        for (const stroke of strokes) {
+          const away = Math.max(left - stroke.right, stroke.left - (left + 360), around - stroke.top, stroke.bottom - (around + 576))
+          assert.ok(away > Math.max(bleed, 9) - 0.01, `${away}pt away from the page`)
+          const near = (sides: number[], cuts: number[]) => sides.every(side => cuts.some(cut => Math.abs(side - cut) < 0.01))
+          assert.ok(near([stroke.left, stroke.right], [left, left + 360]) || near([stroke.bottom, stroke.top], [around, around + 576]), 'in line with a cut')
+        }
+      })
     }
   })
 
@@ -265,7 +340,7 @@ suite('Every setting', () => {
     'boat.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"><path d="M60 180h280l-50 50H110zM200 170V30l110 120z" /></svg>',
   })
   const choices: Record<string, unknown[]> = {
-    'text': ['', 'Something "special" #1 \\ $x$ *y* <b>'], 'long': ['', 'A\n\nB'], 'toggle': [true, false], 'length': ['0', '0.3in', '9mm'], 'size': ['8pt', '14pt', '30pt'],
+    'text': ['', 'Something "special" #1 \\ $x$ *y* <b>'], 'long': ['', 'A\n\nB'], 'toggle': [true, false], 'length': ['0', '0.3in', '9mm'], 'size': ['8pt', '14pt', '30pt'], 'image': ['', 'map.png'],
     'font': ['', 'EB Garamond', 'Crimson Text', 'Libre Baskerville', 'Spectral', 'Source Serif 4', 'Source Sans 3', 'Cormorant Garamond'],
   }
   const runs = 8
@@ -279,6 +354,7 @@ suite('Every setting', () => {
       const bookFile: BookFile = { settings, images: { 'map.png': (['in the text', 'full page', 'double page', 'leave out'] as const)[run % 4]! } }
       const book = await converter.read({ files: source, name: 'mix' }, bookFile)
       assert.ok((await converter.pdf(book, NOW, run % 2 > 0)).pages > 8)
+      if (run % 2) assert.ok((await converter.cover(book, NOW)).pdf)
       await check(await converter.epub(book, NOW))
     })
   }

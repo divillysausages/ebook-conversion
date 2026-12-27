@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
-import { defaultOrder, findCover, findFile, isIgnored, kindFromName, orderChapters, readImage, titleFromName } from '../files.ts'
+import { defaultOrder, findBackCover, findCover, findFile, isIgnored, kindFromName, orderChapters, readImage, titleFromName } from '../files.ts'
 import { png } from './png.ts'
 
 const names = (paths: string[]) => defaultOrder(paths).map(({ file }) => file)
@@ -91,6 +91,15 @@ suite('Images', () => {
     assert.equal(findCover(['images/map.png', 'images/Cover.jpg', 'a.png'], new Set()), 'images/Cover.jpg')
     assert.equal(findCover(['map.png', 'front.jpg'], new Set(['map.png'])), 'front.jpg')
     assert.equal(findCover(['map.png'], new Set(['map.png'])), undefined)
+  })
+
+  test('the back of the cover needs that name, and is never the front', () => {
+    for (const back of ['back-cover.png', 'images/Back Cover.jpg', 'backcover.webp', 'cover_back.svg']) {
+      assert.equal(findBackCover(['cover.jpg', back]), back)
+      assert.equal(findCover([back], new Set()), undefined)
+      assert.equal(findCover([back, 'cover.jpg'], new Set()), 'cover.jpg')
+    }
+    assert.equal(findBackCover(['cover.jpg', 'back.png', 'back-to-the-cover.png']), undefined)
   })
 
   test('are recognised by what\'s in them', () => {

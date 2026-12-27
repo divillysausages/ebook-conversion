@@ -1,6 +1,6 @@
 // Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
 import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
-import { baseName, extension, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
+import { baseName, extension, findBackCover, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
 import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings, languageCode } from './settings.ts'
@@ -28,6 +28,8 @@ export interface Section {
 
 export interface Picture { path: string, bytes: Uint8Array, width: number, height: number }
 
+export interface CoverImage { name: string, bytes: Uint8Array }
+
 /** A font that the author put in the folder. */
 export interface OwnFont extends FontDetails { files: Uint8Array[] }
 
@@ -36,7 +38,11 @@ export interface Book {
   sections: Section[]
   /** By the simple name that the document tree uses. */
   pictures: Map<string, Picture>
-  cover?: { name: string, bytes: Uint8Array }
+  cover?: CoverImage
+  /** Only for the cover for print. */
+  back?: CoverImage
+  /** The description, for the back of the cover for print. The details of the EPUB and the PDF only take plain text. */
+  blurb: { blocks: Node[], text: string }
   fonts: OwnFont[]
   /** Images that aren't in the book, and why. */
   skipped: string[]
@@ -69,6 +75,15 @@ export function parseFile(pandoc: Pandoc, file: string, bytes: Uint8Array, smart
   return { file, document: JSON.parse(stdout), media: new Map() }
 }
 
+/** A new line in the description is a new line on the cover as well. */
+export function parseBlurb(pandoc: Pandoc, { description, language, 'smart-quotes': smart }: Settings): Book['blurb'] {
+  if (!description) return { blocks: [], text: '' }
+  const { stdout } = pandoc.convert({ from: `${MARKDOWN}+hard_line_breaks${smart ? '+smart' : '-smart'}`, to: 'json' }, description)
+  const document: Document = JSON.parse(stdout)
+  document.blocks = clean(document.blocks, { language, smart, word: false })
+  return { blocks: document.blocks, text: pandoc.convert({ from: 'json', to: 'plain', wrap: 'none' }, JSON.stringify(document)).stdout.trim() }
+}
+
 /** Git leaves these small files in place of the real ones if they're in Git LFS and it hasn't fetched them. */
 const isPointer = (bytes: Uint8Array) => bytes.length < 1000 && decode(bytes).startsWith('version https://git-lfs')
 const IN_LFS = 'it\'s in Git LFS, and hasn\'t been downloaded. Run "git lfs pull", or add "lfs: true" to the checkout step of a GitHub Action.'
@@ -91,7 +106,7 @@ export function chapterFiles(files: Files, listed?: ChapterEntry[]) {
   return orderChapters([...files.keys()].filter(path => !isIgnored(path)), listed)
 }
 
-export function assemble(source: Source, { settings: chosen, chapters: listed, images: placements = {} }: BookFile, parsed: Map<string, Parsed>): Book {
+export function assemble(source: Source, { settings: chosen, chapters: listed, images: placements = {} }: BookFile, parsed: Map<string, Parsed>): Omit<Book, 'blurb'> {
   const paths = [...source.files.keys()].filter(path => !isIgnored(path))
   const { chapters, leftOut, missing } = orderChapters(paths, listed)
   const notes = missing.map(file => `${file} is in book.yaml's chapter list, but not in the folder.`)
@@ -138,7 +153,12 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
       const inline = /^data:image\/[^,]*;base64,(.*)$/s.exec(url)
       if (/^[a-z]{2,}:/i.test(url) && !inline) return skip('it\'s on the web. Save it in the book\'s folder and link to it there.')
       const path = inline ? `${entry.file}/${url.length}-${url.slice(-24)}` : extension(entry.file) === 'docx' ? `${entry.file}/${url.replace(/^media\//, '')}` : findFile(url, folderOf(entry.file), source.files.keys())
-      const bytes = inline ? Uint8Array.from(atob(inline[1]!.replace(/\s/g, '')), char => char.charCodeAt(0)) : path === undefined ? undefined : media.get(path) ?? source.files.get(path)
+      if (inline && !media.has(path!)) {
+        const bytes = Uint8Array.from(atob(inline[1]!.replace(/\s/g, '')), char => char.charCodeAt(0))
+        media.set(path!, bytes)
+        entry.media.set(path!.slice(entry.file.length + 1), bytes) // The next time, it's known to be the same image
+      }
+      const bytes = path === undefined ? undefined : media.get(path) ?? source.files.get(path)
       if (!bytes) return skip('it isn\'t in the folder.')
       const placement = placements[path!] ?? placementFrom(attr[1], path!)
       if (placement === 'leave out') return []
@@ -203,17 +223,21 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     })
   })
 
-  const used = new Set([...pictures.values()].map(({ path }) => path))
-  if (/^none$/i.test(settings.cover)) settings.cover = 'none'
-  const cover = settings.cover === 'none' ? undefined : settings.cover ? findFile(settings.cover, '', source.files.keys()) : findCover(paths, used)
-  if (settings.cover && settings.cover !== 'none' && !cover) skipped.push(`${settings.cover}, the cover: it isn't in the folder.`)
-  const front = cover && readImage(source.files.get(cover)!)
-  if (cover && !front) skipped.push(`${cover}, the cover: ${cantRead(source.files.get(cover)!)}`)
-  settings.cover = cover && front ? cover : ''
-  return {
-    settings, sections, pictures, fonts, skipped, notes,
-    ...cover && front ? { cover: { name: `cover.${front.type === 'jpeg' ? 'jpg' : front.type}`, bytes: source.files.get(cover)! } } : {},
+  /** The image that's set, or else the usual one. */
+  const coverFrom = (key: 'cover' | 'back-cover', usual: string | undefined): CoverImage | undefined => {
+    const wanted = settings[key]
+    const path = /^none$/i.test(wanted) ? undefined : wanted ? findFile(wanted, '', source.files.keys()) : usual
+    const bytes = source.files.get(path ?? '')
+    const image = bytes && readImage(bytes)
+    const name = key.replace('-', ' ')
+    if (bytes && !image) skipped.push(`${path}, the ${name}: ${cantRead(bytes)}`)
+    else if (!bytes && wanted && !/^none$/i.test(wanted)) skipped.push(`${wanted}, the ${name}: it isn't in the folder.`)
+    settings[key] = image ? path! : ''
+    return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes }
   }
+  const cover = coverFrom('cover', findCover(paths, new Set([...pictures.values()].map(({ path }) => path))))
+  const back = coverFrom('back-cover', findBackCover(paths))
+  return { settings, sections, pictures, fonts, skipped, notes, ...cover && { cover }, ...back && { back } }
 }
 
 function withId(node: Node, section: string): Node {

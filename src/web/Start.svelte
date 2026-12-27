@@ -57,14 +57,14 @@
     <ol>
       <li><strong>Add your chapters.</strong> Use a file for each one, or put the whole book in one Word document. Files go in the order of their names, with 2 before 10, and you can move them around. A .zip works too, which is handy on a phone.</li>
       <li><strong>Choose how it looks.</strong> It starts with a design that works. Change the page size, the font, the chapter openings, headers and page numbers, and see the real pages as you go.</li>
-      <li><strong>Download it.</strong> You get an EPUB for e-readers and bookshops, a PDF to read on a screen, and a PDF for print. Your settings are remembered for next time.</li>
+      <li><strong>Download it.</strong> You get an EPUB for e-readers and bookshops, a PDF to read on a screen, and a PDF and a cover for print. Your settings are remembered for next time.</li>
     </ol>
   </section>
 
   <section>
     <h2>Names that save you work</h2>
     <ul>
-      <li>An image called <code>cover.jpg</code> becomes the cover.</li>
+      <li>An image called <code>cover.jpg</code> becomes the cover, and one called <code>back-cover.jpg</code> goes on the back of the cover for print.</li>
       <li>Files called <code>copyright</code>, <code>dedication</code> or <code>epigraph</code> go before chapter one, and <code>epilogue</code>, <code>afterword</code> or <code>about-the-author</code> after the last chapter.</li>
       <li>In Word, give each chapter title the style <em>Heading 1</em>. Titles like "Chapter One" on a line of their own work too.</li>
       <li>In Markdown, <code>![A map](images/map.png)</code> puts an image in the text. You can make it fill a page here.</li>

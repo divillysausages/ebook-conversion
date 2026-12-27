@@ -1,6 +1,7 @@
 // Where the command line finds the engines and the fonts: in node_modules, and in the fonts folder next to src.
 import { readFile } from 'node:fs/promises'
 import v8 from 'node:v8'
+import { CODECS } from '../core/images.ts'
 import type { Host } from '../core/index.ts'
 import { runsPandoc } from '../core/supported.ts'
 
@@ -12,5 +13,6 @@ const compile = async (name: string) => WebAssembly.compile(await readFile(new U
 export const host: Host = {
   pandoc: () => compile('pandoc-wasm/pandoc.wasm'),
   typst: () => compile('@myriaddreamin/typst-ts-web-compiler/wasm'),
+  codec: name => compile(CODECS[name]),
   font: async path => new Uint8Array(await readFile(new URL(`../../fonts/${path}`, import.meta.url))),
 }

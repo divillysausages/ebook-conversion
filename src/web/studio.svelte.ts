@@ -91,8 +91,8 @@ class Studio {
 
   /** Details that were in the text itself, or came from the folder's name. */
   get found(): Partial<Settings> {
-    const { title, subtitle, author, language, publisher, rights, date, description } = this.overview?.settings ?? {}
-    return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description }).filter(([, value]) => value))
+    const { title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back } = this.overview?.settings ?? {}
+    return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back }).filter(([, value]) => value))
   }
 
   constructor() {
@@ -339,7 +339,7 @@ class Studio {
     this.changed(0)
   }
 
-  async save(kind: 'epub' | 'pdf' | 'print' | 'yaml') {
+  async save(kind: 'epub' | 'pdf' | 'print' | 'cover' | 'yaml') {
     try {
       if (kind === 'yaml') {
         const text = writeBookFile($state.snapshot(this.open!.book))
@@ -356,16 +356,28 @@ class Studio {
       await this.make()
       if (!this.current || !this.pdf) return
       if (kind === 'pdf') return offer(new Blob([this.pdf.bytes], { type: 'application/pdf' }), `${name}.pdf`)
-      this.busy = 'Making the PDF for print'
-      const { pdf, pages, bleed } = await this.#client.pdf(Date.now(), true)
-      offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (print).pdf`)
-      const note = `The PDF for print has ${pages} pages, ${bleed ? 'with' : 'without'} bleed. The cover isn't in it, as printers want that as a separate file.`
-      this.notes = [...this.notes.filter(other => other !== note), note]
+      if (kind === 'print') {
+        this.busy = 'Making the PDF for print'
+        const { pdf, pages, bleed, skipped, notes } = await this.#client.pdf(Date.now(), true)
+        offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (print).pdf`)
+        this.#tell(skipped, [`The PDF for print has ${pages} pages, ${bleed ? 'with bleed' : `without bleed${this.overview?.settings.bleed === 'auto' ? ', as no image runs to the edge' : ''}`}. Its cover is a file of its own.`, ...notes])
+      } else {
+        this.busy = 'Making the cover for print'
+        const { pdf, skipped, notes } = await this.#client.cover(Date.now())
+        if (pdf) offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (cover).pdf`)
+        this.#tell(skipped, notes)
+      }
     } catch (error) {
       await this.#fail(error as Error)
     } finally {
       this.busy = ''
     }
+  }
+
+  /** Adds what there is to say about a download to what's there about the pages. */
+  #tell(skipped: string[], notes: string[]) {
+    this.skipped = [...new Set([...this.skipped, ...skipped])]
+    this.notes = [...new Set([...this.notes, ...notes])]
   }
 
   picture = (path: string): Promise<Uint8Array | undefined> => this.files?.has(path) ? Promise.resolve(this.files.get(path)) : this.#client.picture(path)

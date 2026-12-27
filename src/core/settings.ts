@@ -45,7 +45,6 @@ export interface Settings {
   'margin-bottom': string
   'chapters-start-on': string
   'page-bottoms': string
-  'bleed': string
 
   'font': string
   'font-size': string
@@ -96,6 +95,13 @@ export interface Settings {
   'contents-dots': boolean
 
   'image-captions': boolean
+  'screen-dpi': number
+
+  'bleed': string
+  'crop-marks': boolean
+  'paper': string
+  'spine-width': string
+  'back-cover': string
 }
 
 export type SettingKey = keyof Settings
@@ -105,8 +111,8 @@ export interface Setting {
   group: string
   label: string
   help?: string
-  /** `length` needs a unit, `size` is in points without one, `running` is a header or footer, `break` a scene break. */
-  type: 'text' | 'long' | 'toggle' | 'number' | 'length' | 'size' | 'choice' | 'font' | 'running' | 'break'
+  /** `length` needs a unit, `size` is in points without one, `image` is a file, `running` a header or footer, `break` a scene break. */
+  type: 'text' | 'long' | 'toggle' | 'number' | 'length' | 'size' | 'choice' | 'font' | 'image' | 'running' | 'break'
   default: string | number | boolean
   options?: [value: string, label: string][]
   min?: number
@@ -126,12 +132,12 @@ export const SETTINGS: Setting[] = [
     ['en', 'English'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt-PT', 'Portuguese'], ['pt-BR', 'Portuguese (Brazil)'],
     ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['nb', 'Norwegian'], ['fi', 'Finnish'], ['pl', 'Polish'], ['cs', 'Czech'], ['ga', 'Irish'],
   ], help: 'Decides where words are hyphenated, and the style of quote marks.' },
-  { key: 'cover', group: 'Book', label: 'Cover image', type: 'text', default: '', help: 'The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses.' },
+  { key: 'cover', group: 'Book', label: 'Cover image', type: 'image', default: '', help: 'The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses.' },
   { key: 'publisher', group: 'Book', label: 'Publisher', type: 'text', default: '', more: true, help: 'Shown at the foot of the title page.' },
   { key: 'rights', group: 'Book', label: 'Copyright line', type: 'text', default: '', more: true, help: 'For example: © 2026 Jane Smith. Makes a copyright page if you don\'t have one.' },
   { key: 'isbn', group: 'Book', label: 'ISBN', type: 'text', default: '', more: true },
   { key: 'date', group: 'Book', label: 'Publication date', type: 'text', default: '', more: true, help: 'A year, or a full date like 2026-12-27.' },
-  { key: 'description', group: 'Book', label: 'Description', type: 'long', default: '', more: true, help: 'The blurb. E-book libraries show it; it isn\'t printed in the book.' },
+  { key: 'description', group: 'Book', label: 'Description', type: 'long', default: '', more: true, help: 'The blurb. E-book libraries show it, and it goes on the back of the cover for print.' },
   { key: 'series', group: 'Book', label: 'Series', type: 'text', default: '', more: true },
   { key: 'series-number', group: 'Book', label: 'Number in the series', type: 'text', default: '', more: true },
 
@@ -147,7 +153,6 @@ export const SETTINGS: Setting[] = [
   { key: 'margin-outside', group: 'Page', label: 'Outside margin', type: 'length', default: 'auto', more: true },
   { key: 'margin-top', group: 'Page', label: 'Top margin', type: 'length', default: 'auto', more: true },
   { key: 'margin-bottom', group: 'Page', label: 'Bottom margin', type: 'length', default: 'auto', more: true },
-  { key: 'bleed', group: 'Page', label: 'Bleed', type: 'length', default: 'auto', more: true, help: 'Extra paper around the pages of the PDF for print, for images that run to the edge. "auto" adds 0.125in if there are any.' },
 
   { key: 'font', group: 'Text', label: 'Font', type: 'font', default: 'Merriweather', help: 'One of the built-in fonts, or one of your own: put its .ttf or .otf files in the book\'s folder.' },
   { key: 'font-size', group: 'Text', label: 'Font size', type: 'size', default: '9pt' },
@@ -198,6 +203,13 @@ export const SETTINGS: Setting[] = [
   { key: 'contents-title', group: 'Title and contents pages', label: 'Heading', type: 'text', default: '', more: true, help: 'Leave it empty for "Contents", in the book\'s language.' },
 
   { key: 'image-captions', group: 'Images', label: 'Show captions', type: 'toggle', default: false, help: 'Prints each image\'s description under it.' },
+  { key: 'screen-dpi', group: 'Images', label: 'Sharpness in the PDF for screens, in DPI', type: 'number', default: 72, min: 72, max: 300, step: 1, more: true, help: 'Large images are made smaller, so that the file stays light. The PDF for print always has 300.' },
+
+  { key: 'paper', group: 'For print', label: 'Paper', type: 'choice', default: 'cream', options: [['cream', 'Cream'], ['white', 'White'], ['premium-color', 'Premium colour']], help: 'Decides how wide the spine is, along with the number of pages.' },
+  { key: 'spine-width', group: 'For print', label: 'Width of the spine', type: 'length', default: 'auto', help: '"auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website.' },
+  { key: 'back-cover', group: 'For print', label: 'Image for the back cover', type: 'image', default: '', help: 'There\'s no need to set this if it\'s named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode.' },
+  { key: 'bleed', group: 'For print', label: 'Bleed', type: 'length', default: 'auto', help: '"auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it.' },
+  { key: 'crop-marks', group: 'For print', label: 'Crop marks', type: 'toggle', default: false, help: 'Amazon refuses files with them, but other printers may ask for them.' },
 ]
 
 export const LOOKS: Record<string, { summary: string, settings: Partial<Settings> }> = {
@@ -283,7 +295,7 @@ export function languageCode(value: string): string | undefined {
 
 /** Reads one value the way its setting expects. Returns undefined if it makes no sense. */
 export function readValue(setting: Setting, value: unknown): string | number | boolean | undefined {
-  if (value === null) return typeof setting.default === 'string' && setting.type === 'text' ? '' : undefined
+  if (value === null) return typeof setting.default === 'string' && ['text', 'image'].includes(setting.type) ? '' : undefined
   if (value instanceof Date) value = value.toISOString().slice(0, 10)
   if (Array.isArray(value)) value = value.join(', ')
   if (typeof value === 'object') return undefined

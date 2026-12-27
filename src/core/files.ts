@@ -176,10 +176,12 @@ export function findCover(paths: string[], usedInChapters: Set<string>): string 
   const images = paths.filter(isImage).sort((a, b) => a.split('/').length - b.split('/').length || compareNames(a, b))
   const named = (path: string) => plainName(withoutExtension(baseName(path)))
   return images.find(path => /^((front|book) )?cover$/.test(named(path)))
-    ?? images.find(path => !usedInChapters.has(path) && /\bcover\b/.test(named(path)) && !/\bback cover\b/.test(named(path)))
+    ?? images.find(path => !usedInChapters.has(path) && /\bcover\b/.test(named(path)) && !/\bback\b/.test(named(path)))
     ?? images.find(path => !usedInChapters.has(path) && /(^|\/)covers?$/i.test(folderOf(path)))
-    ?? images.find(path => !usedInChapters.has(path) && !/\b(back|author|logo|ornament|scene)\b/.test(named(path)))
+    ?? images.find(path => !usedInChapters.has(path) && !/\b(back|backcover|author|logo|ornament|scene)\b/.test(named(path)))
 }
+
+export const findBackCover = (paths: string[]) => paths.filter(isImage).sort(compareNames).find(path => /^(back ?cover|cover back)$/.test(plainName(withoutExtension(baseName(path)))))
 
 /** "the-red-headed-league" becomes "The Red Headed League". A name with capitals is left alone. */
 export function titleFromName(name: string): string {

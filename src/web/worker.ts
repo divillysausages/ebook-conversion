@@ -6,8 +6,6 @@ import { createConverter } from '../core/index.ts'
 import { placementOf, type Book } from '../core/read.ts'
 import type { BookFile, Kind, Placement, Settings } from '../core/settings.ts'
 import { NO_DOWNLOAD } from './engines.ts'
-import pandoc from './engines/pandoc.bin?url'
-import typst from './engines/typst.bin?url'
 
 /** What the page shows of a book. */
 export interface Overview {
@@ -20,8 +18,10 @@ export interface Overview {
   notes: string[]
 }
 
-const absolute = (url: string) => new URL(url, import.meta.url).href
-const ENGINES = [pandoc, typst].map(absolute)
+const PROGRAMS = import.meta.glob<string>('./engines/*.bin', { query: '?url', import: 'default', eager: true })
+const urlOf = (name: string) => new URL(PROGRAMS[`./engines/${name}.bin`]!, import.meta.url).href
+/** The two that are too large to download without asking. */
+const ENGINES = ['pandoc', 'typst'].map(urlOf)
 const FONTS = import.meta.glob<string>('../../fonts/*/*.{ttf,otf}', { query: '?url', import: 'default', eager: true })
 const CACHE = 'ebook-conversion'
 
@@ -39,11 +39,12 @@ async function fetchOrExplain(url: string): Promise<Response> {
   return response
 }
 
-const unpack = async (url: string) => WebAssembly.compile(decompress(new Uint8Array(await (await stored(url))!.arrayBuffer())) as Uint8Array<ArrayBuffer>)
+const unpack = async (file: Blob | Response) => WebAssembly.compile(decompress(new Uint8Array(await file.arrayBuffer())) as Uint8Array<ArrayBuffer>)
 
 const converter = createConverter({
-  pandoc: () => unpack(ENGINES[0]!),
-  typst: () => unpack(ENGINES[1]!),
+  pandoc: async () => unpack((await stored(ENGINES[0]!))!),
+  typst: async () => unpack((await stored(ENGINES[1]!))!),
+  codec: async name => unpack(await fetchOrExplain(urlOf(name))),
   font: async path => new Uint8Array(await (await fetchOrExplain(FONTS[`../../fonts/${path}`]!)).arrayBuffer()),
 })
 
@@ -92,6 +93,7 @@ const api = {
     return overview(book)
   },
   pdf: (now: number, print: boolean) => converter.pdf(book!, new Date(now), print),
+  cover: (now: number) => converter.cover(book!, new Date(now)),
   epub: async (bookFile: BookFile, now: number) => converter.epub(await converter.read(source, bookFile), new Date(now)),
   /** An image from a Word file, which only the converter has. */
   async picture(path: string): Promise<Uint8Array | undefined> {

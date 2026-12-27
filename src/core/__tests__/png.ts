@@ -1,7 +1,5 @@
-// A picture for the tests, 1500 pixels wide. Its first rows are noise, so that there's enough of it to cut off or damage.
+// Pictures for the tests.
 import { crc32, deflateSync } from 'node:zlib'
-
-const [WIDTH, HEIGHT, NOISE] = [1500, 2400, 40]
 
 function chunk(type: string, data: Uint8Array): Buffer {
   const named = Buffer.concat([Buffer.from(type), data])
@@ -11,14 +9,24 @@ function chunk(type: string, data: Uint8Array): Buffer {
   return Buffer.concat([around.subarray(0, 4), named, around.subarray(4)])
 }
 
-const header = Buffer.alloc(13)
-header.writeUInt32BE(WIDTH)
-header.writeUInt32BE(HEIGHT, 4)
-header[8] = 8 // bits for each pixel, in shades of grey
+/** `pixel` gives a shade of grey, or red, green and blue. Either can have one more number, for how opaque it is. */
+export function drawPng(width: number, height: number, pixel: (x: number, y: number) => number[], extra: Record<string, Uint8Array> = {}): Uint8Array {
+  const channels = pixel(0, 0).length
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header.set([8, [0, 4, 2, 6][channels - 1]!], 8) // Eight bits for each number, and what they stand for
+  const rows = Buffer.alloc((1 + width * channels) * height)
+  for (let y = 0, at = 0; y < height; y++) {
+    at++ // Each row starts with a number for how it's packed, which is 0 here
+    for (let x = 0; x < width; x++) for (const value of pixel(x, y)) rows[at++] = value
+  }
+  const chunks = Object.entries({ IHDR: header, ...extra, IDAT: deflateSync(rows), IEND: new Uint8Array() })
+  return new Uint8Array(Buffer.concat([Buffer.from('\x89PNG\r\n\x1A\n', 'latin1'), ...chunks.map(([type, data]) => chunk(type, data))]))
+}
 
-const rows = Buffer.alloc((WIDTH + 1) * HEIGHT, 200)
 let seed = 1
-for (let i = 0; i < HEIGHT; i++) rows[i * (WIDTH + 1)] = 0
-for (let i = 0; i < NOISE * (WIDTH + 1); i++) if (i % (WIDTH + 1)) rows[i] = (seed = seed * 48271 % 2147483647) % 256
+const noise = () => (seed = seed * 48271 % 2147483647) % 256
 
-export const png = new Uint8Array(Buffer.concat([Buffer.from('\x89PNG\r\n\x1A\n', 'latin1'), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', new Uint8Array())]))
+/** 1500 pixels wide. Its first rows are noise, so that there's enough of it to cut off or damage. */
+export const png = drawPng(1500, 2400, (_, y) => [y < 40 ? noise() : 200])

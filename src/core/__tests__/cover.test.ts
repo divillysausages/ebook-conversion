@@ -1,0 +1,111 @@
+// The cover for print, made for books with any number of pages.
+import assert from 'node:assert/strict'
+import { suite, test } from 'node:test'
+import { strToU8 } from 'fflate'
+import { host } from '../../cli/host.ts'
+import { makeCover } from '../cover.ts'
+import { builtIn, fontFiles } from '../fonts.ts'
+import { createImages } from '../images.ts'
+import { createConverter } from '../index.ts'
+import { readBookFile } from '../settings.ts'
+import { loadTypst } from '../typst.ts'
+import { readPdf } from './pdf.ts'
+import { drawPng, png } from './png.ts'
+
+const NOW = new Date('2026-01-02T03:04:05Z')
+const converter = createConverter(host)
+const images = createImages(host.codec)
+const typst = loadTypst(await host.typst(), await Promise.all(fontFiles(builtIn('Merriweather')!).map(host.font)))
+
+/** As high and as wide as a page of 5 × 8 inches. */
+const front = drawPng(250, 400, x => x < 20 ? [20, 40, 60] : [200, 180, 40])
+
+async function make(yaml: string, pages: number, files: Record<string, Uint8Array> = { 'cover.png': front }) {
+  const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One\n\nText.'), ...files })), name: 'Book' }, readBookFile(`title: Night Train\nauthor: Ann Smith\n${yaml}`).book)
+  const cover = await makeCover(await typst, images, book, pages, NOW)
+  const { pages: [page], fonts } = await readPdf(cover.pdf!)
+  return { ...cover, ...page!, fonts }
+}
+
+suite('The cover for print', () => {
+  test('is as large as Amazon\'s calculator says, unless the author knows the width of the spine', async () => {
+    for (const [yaml, pages, width, spine] of [
+      ['', 38, 10.345, '0.095in (2.4mm)'], ['paper: cream', 320, 11.05, '0.8in (20.3mm)'], ['paper: white', 300, 10.926, '0.676in (17.2mm)'], ['paper: premium-color', 300, 10.954, '0.704in (17.9mm)'],
+      ['spine-width: 0.8in', 300, 11.05, '0.8in (20.3mm)'], ['spine-width: 20mm', 300, 11.037, '0.787in (20.0mm)'],
+    ] as const) {
+      const cover = await make(yaml, pages)
+      assert.deepEqual([Math.round(cover.width * 1000) / 1000, cover.height, cover.spine, cover.size], [width, 8.25, spine, `${width} × 8.25in`], yaml)
+    }
+    const { notes } = await make('spine-width: 0.3in', 300)
+    assert.deepEqual(notes.filter(note => note.includes('spine')), ['The spine is set to 0.3in (7.6mm), but 300 pages should be about 0.75in (19.0mm) thick.'])
+  })
+
+  test('has the title and the author on the spine, if that\'s thick enough', async () => {
+    const [thin, thick, narrow] = await Promise.all([make('', 79), make('', 80), make('spine-width: 0.16in', 80)])
+    assert.deepEqual(thin.lines, [])
+    assert.match(thin.notes.join(), /no title on the spine, as Amazon only allows that from 80 pages/)
+    assert.deepEqual(thick.lines.map(({ text }) => text), ['NIGHT TRAIN', 'ANN SMITH'])
+    assert.doesNotMatch(thick.notes.join(), /no title/)
+    // The spine starts after the bleed and the back, and the text stays 1/16 of an inch away from both folds
+    for (const { x } of thick.lines) assert.ok(x > 369 + 4.5 && x < 369 + 80 * 0.0025 * 72 - 4.5, String(x))
+    assert.deepEqual(narrow.lines, [])
+    assert.match(narrow.notes.join(), /no title on the spine, as it's too narrow/)
+  })
+
+  test('has the description on the back, and keeps the place for the barcode free', async () => {
+    const text = (sentences: number) => `description: |-\n  It was *late*.\n  The train was not.\n\n  ${'Nobody got off. '.repeat(sentences)}`
+    const [short, long, tooLong] = await Promise.all([make(text(1), 38), make(text(90), 38), make(text(300), 38)])
+    assert.deepEqual(short.lines.map(({ text }) => text), ['It was late.', 'The train was not.', 'Nobody got off.'])
+    for (const { x, y } of [...short.lines, ...long.lines]) assert.ok(x >= 9 + 18 && x < 9 + 360 - 18 && y > 9 + (0.25 + 1.2) * 72, `${x}, ${y}`)
+    assert.ok(long.lines.length > 20)
+    assert.doesNotMatch(long.notes.join(), /too long/)
+    assert.match(tooLong.notes.join(), /too long for the back/)
+    assert.match((await make('', 38)).notes.join(), /back of the cover is empty/)
+  })
+
+  test('runs into the bleed with sharp images, and has all of its fonts', async () => {
+    const { images: drawn, fonts, notes } = await make('description: Hello.', 100, { 'cover.png': drawPng(2400, 3840, () => [90]) })
+    assert.ok(drawn.every(({ dpi }) => dpi >= 299 && dpi <= 301), drawn.map(({ dpi }) => dpi).join())
+    assert.deepEqual(drawn[0], { left: 0, bottom: 0, right: 10.5 * 72, top: 8.25 * 72, dpi: 300 })
+    const [left, right] = [9 + 360 + 18, 10.5 * 72]
+    // It's drawn once on the page itself, and then again next to every edge
+    assert.ok(drawn.some(image => Math.abs(image.left - left) < 0.01 && Math.abs(image.right - (right - 9)) < 0.01 && Math.abs(image.bottom - 9) < 0.01))
+    assert.ok(Math.max(...drawn.slice(1).map(image => image.right)) > right && Math.max(...drawn.slice(1).map(({ top }) => top)) > 8.25 * 72 && Math.min(...drawn.slice(1).map(({ bottom }) => bottom)) < 0)
+    assert.ok(fonts.size > 0 && [...fonts.values()].every(Boolean))
+    assert.doesNotMatch(notes.join(), /DPI|cut off/)
+    assert.match((await make('', 100)).notes.join(), /cover\.png \(50 DPI, should be 1500 × 2400 pixels\)/)
+  })
+
+  test('can have an image on the back, and says which size images should have', async () => {
+    const { lines, notes, images: drawn } = await make('description: Hello.', 38, { 'cover.png': front, 'back-cover.png': drawPng(800, 800, () => [90]) })
+    assert.deepEqual(lines, [])
+    assert.ok(drawn.some(image => Math.abs(image.bottom - 9) < 0.01 && image.left < 0 && image.dpi === 100))
+    assert.match(notes.join('\n'), /back-cover\.png has another shape than the page, so 38% of it is cut off\. It would fit at 1500 × 2400 pixels\./)
+    assert.match(notes.join('\n'), /these have fewer: back-cover\.png \(100 DPI, should be 1500 × 2400 pixels\), cover\.png \(50 DPI, should be 1500 × 2400 pixels\)/)
+  })
+
+  test('has crop marks if the author asks for them, and marks for the folds', async () => {
+    const { width, height, strokes } = await make('crop-marks: true', 200)
+    assert.deepEqual([width, height], [10.5 + 0.25 + 0.5, 8.75])
+    const [left, right, bottom, top] = [27, width * 72 - 27, 27, height * 72 - 27]
+    const upright = strokes.filter(stroke => stroke.top - stroke.bottom > 1).map(stroke => Math.round(stroke.left))
+    const flat = strokes.filter(stroke => stroke.right - stroke.left > 1).map(stroke => Math.round(stroke.bottom))
+    assert.deepEqual([...new Set(upright)].sort((a, b) => a - b), [left, left + 360, left + 396, right])
+    assert.deepEqual([...new Set(flat)].sort((a, b) => a - b), [bottom, top])
+    for (const stroke of strokes) assert.ok(stroke.right <= left - 9 || stroke.left >= right + 9 || stroke.top <= bottom - 9 || stroke.bottom >= top + 9, 'outside of the bleed')
+  })
+
+  test('says what it needs, and does without images that are damaged', async () => {
+    const read = (files: Record<string, Uint8Array>) => converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One\n\nText.'), ...files })), name: 'Book' }, { settings: { description: 'Hello.' } })
+    const damaged = png.slice()
+    damaged.fill(0, 60, 3000)
+    const without = await makeCover(await typst, images, await read({}), 38, NOW)
+    assert.equal(without.pdf, undefined)
+    assert.match(without.skipped.join(), /needs an image for the front/)
+    const back = await makeCover(await typst, images, await read({ 'cover.png': front, 'back-cover.png': damaged }), 38, NOW)
+    assert.match(back.skipped.join(), /^back-cover\.png, in the cover for print: it's damaged/)
+    assert.deepEqual((await readPdf(back.pdf!)).pages[0]!.lines.map(({ text }) => text), ['Hello.'])
+    const none = await makeCover(await typst, images, await read({ 'cover.png': damaged }), 38, NOW)
+    assert.match(none.skipped.join(), /^cover\.png, in the cover for print: it's damaged.*needs an image for the front/s)
+  })
+})

@@ -1,14 +1,16 @@
 // The licences of everything on the web page, as one text file. The GPL also wants it to say where to find Pandoc's source code.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { FAMILIES } from '../src/core/fonts.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').trim()
 const version = (name: string) => JSON.parse(read(`node_modules/${name}/package.json`)).version as string
-const licenceOf = (name: string) => readdirSync(new URL(`../node_modules/${name}`, import.meta.url)).filter(file => /^licen[sc]e/i.test(file)).map(file => read(`node_modules/${name}/${file}`)).join('\n\n')
+/** Some have another one in their `codec` folder, for the program that they contain. */
+const licenceOf = (name: string) => [`node_modules/${name}/`, `node_modules/${name}/codec/`].filter(folder => existsSync(new URL(`../${folder}`, import.meta.url)))
+  .flatMap(folder => readdirSync(new URL(`../${folder}`, import.meta.url)).filter(file => /^licen[sc]e/i.test(file)).map(file => read(folder + file))).join('\n\n')
 /** The versions inside the packages. A test compares them with the real ones. */
 export const PANDOC = '3.14'
 export const TYPST = '0.14.2'
-const packages = ['pandoc-wasm', '@bjorn3/browser_wasi_shim', 'fflate', 'fzstd', 'pdfjs-dist', 'svelte', 'yaml']
+const packages = ['pandoc-wasm', '@bjorn3/browser_wasi_shim', '@jsquash/jpeg', '@jsquash/png', '@jsquash/webp', 'fflate', 'fzstd', 'pdfjs-dist', 'svelte', 'yaml']
 
 export const licences = () => [
   `This page is free software, under the GNU General Public License, version 3 or later.
@@ -25,6 +27,7 @@ Their source code: https://github.com/typst/typst/tree/v${TYPST} and https://git
 
 ${packages.map(name => `${name} ${version(name)}`).join(', ')}.
 Their source code: https://www.npmjs.com/package/ followed by the name.
+This software is based in part on the work of the Independent JPEG Group.
 
 The fonts ${FAMILIES.map(({ family }) => family).join(', ')}.`,
   ...[

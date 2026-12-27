@@ -36,7 +36,7 @@ export async function makeEpub(pandoc: Pandoc, book: Book, now: Date): Promise<U
   const [title, subtitle] = [{ type: 'main', text: settings.title }, { type: 'subtitle', text: settings.subtitle }]
   const metadata = {
     title: subtitle!.text ? [title, subtitle] : settings.title,
-    author: settings.author, lang: settings.language, publisher: settings.publisher, rights: settings.rights, date: settings.date, description: settings.description,
+    author: settings.author, lang: settings.language, publisher: settings.publisher, rights: settings.rights, date: settings.date, description: book.blurb.text,
     identifier: settings.isbn ? { scheme: 'ISBN-13', text: settings.isbn.replace(/[^\dX]/gi, '') } : `urn:uuid:${await uuid(`${settings.title}\n${settings.author}`)}`,
     'belongs-to-collection': settings.series, 'group-position': settings.series && settings['series-number'],
     'toc-title': settings['contents-title'] || wordsFor(settings.language).contents,

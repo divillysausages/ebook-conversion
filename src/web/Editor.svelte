@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isIgnored, isImage } from '../core/files.ts'
   import { FAMILIES } from '../core/fonts.ts'
   import { SETTINGS, type Setting } from '../core/settings.ts'
   import Chapters from './Chapters.svelte'
@@ -15,7 +16,7 @@
 
   const groups = [...Map.groupBy(SETTINGS.filter(({ group, key }) => !['Look', 'Images', 'Book'].includes(group) && key !== 'cover'), ({ group }) => group)]
   const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
-  const captions = SETTINGS.find(({ key }) => key === 'image-captions')!
+  const images = $derived(SETTINGS.filter(({ group, key }) => group === 'Images' && (key !== 'image-captions' || studio.overview?.images.length)))
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
 
@@ -25,6 +26,7 @@
       const { summary } = FAMILIES.find(({ family }) => family === font) ?? {}
       return [font, `${font}: ${summary ?? 'your own font'}`]
     })]
+    if (key === 'back-cover') return [[studio.settings[key] ? 'none' : '', 'None: print the description'], ...[...studio.files?.keys() ?? []].filter(path => isImage(path) && !isIgnored(path)).map((path): [string, string] => [path, path])]
     return options
   }
 </script>
@@ -41,7 +43,7 @@
 
 {#snippet downloads()}
   <span>Download</span>
-  {#each [['epub', 'EPUB'], ['pdf', 'PDF'], ['print', 'PDF for print']] as const as [kind, label] (kind)}
+  {#each [['epub', 'EPUB'], ['pdf', 'PDF'], ['print', 'PDF for print'], ['cover', 'Cover for print']] as const as [kind, label] (kind)}
     <button class="main" aria-label="Download {label}" disabled={studio.engines !== 'ready' || !(kind === 'epub' ? studio.overview : studio.pdf)} onclick={() => studio.save(kind)}>{label}</button>
   {/each}
 {/snippet}
@@ -71,7 +73,7 @@
       <section>
         <h2>Cover and images</h2>
         <Images />
-        {#if studio.overview?.images.length}<Field setting={captions} />{/if}
+        {@render fields(images)}
       </section>
     {/if}
 
@@ -360,14 +362,20 @@
     }
 
     .downloads {
+      display: grid;
       flex: 1 0 100%;
-      flex-wrap: wrap;
       gap: 0.4em;
+      grid-template-columns: repeat(6, 1fr);
     }
 
-    .downloads button {
-      flex: 1 0 auto;
-      padding-inline: 0.5em;
+    .downloads > * {
+      grid-column: span 2;
+      padding-inline: 0;
+    }
+
+    /* The two for print */
+    .downloads > :nth-last-child(-n + 2) {
+      grid-column: span 3;
     }
 
     .settings {

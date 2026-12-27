@@ -11,7 +11,10 @@ inputs:
   tag:
     description: The tag of the release to attach the book to, which is made if it isn't there. Without it, every run makes a new release, named after the folder and the date.
   print:
-    description: Set this to true to make a PDF for print as well, without the cover and the links
+    description: Set this to true to make a PDF for print as well, with sharper images, and without the cover and the links
+    default: 'false'
+  cover:
+    description: Set this to true to make the cover for print as well, with the back, the spine and the front in one PDF
     default: 'false'
 
 outputs:
@@ -36,11 +39,12 @@ runs:
       env:
         FOLDER: ${{ inputs.folder }}
         PRINT: ${{ inputs.print }}
+        COVER: ${{ inputs.cover }}
       run: |
         files=$(mktemp -d "$RUNNER_TEMP/book-XXXX")
         # The time of the commit, so that the same commit always gives exactly the same book
         export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-        node "$GITHUB_ACTION_PATH/src/cli/cli.ts" "$FOLDER" --out "$files" --epub --pdf $([ "$PRINT" = true ] && echo --print)
+        node "$GITHUB_ACTION_PATH/src/cli/cli.ts" "$FOLDER" --out "$files" --epub --pdf $([ "$PRINT" = true ] && echo --print) $([ "$COVER" = true ] && echo --cover)
         echo "files=$files" >> "$GITHUB_OUTPUT"
 
     - name: Attach it to a release

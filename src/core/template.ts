@@ -9,14 +9,17 @@ import { FALLBACK } from './fonts.ts'
  */
 export const TEMPLATE = String.raw`
 #import "/data.typ": s, pages, tune, probes, floating, moved, after
+#import "/images.typ": sizes, files
 
 #let size = s.size * 1pt
 #let step = s.step * 1pt // from one line to the next
 #let leading = step - size
 #let gap = leading + s.paragraph-gap * step
 #let text-width = s.text-width * 1pt
-#let page-width = s.page-width * 1pt
+#let page-width = s.page-width * 1pt // with the bleed, if there is any
 #let page-height = s.page-height * 1pt
+#let slug = s.slug * 1pt // the paper around that, for crop marks
+#let spine-slug = s.spine-slug * 1pt
 #let lines(count) = count * step - leading
 #let whole-lines(height) = lines(calc.ceil((height + leading) / step - 0.02))
 
@@ -52,6 +55,8 @@ export const TEMPLATE = String.raw`
     let side = (center: center, outside: outside, inside: inside).at(if edge == "header" { s.header-align } else { "center" })
     let number-side = if s.number-side == "center" { center } else { outside }
     let dressed(body) = text(size: s.running-size * 1pt, hyphenate: false, body)
+    // It's in the middle of the margin, which doesn't include the paper that's cut off
+    let dy = s.cut * if edge == "header" { 0.5pt } else { -0.5pt }
     if number != none { number = dressed(number) }
     if words != none {
       let body = dressed(styled(s.header-style, words))
@@ -60,25 +65,44 @@ export const TEMPLATE = String.raw`
       let wide = measure(body).width
       if wide > room { body = { set text(size: s.running-size * room / wide * 1pt); styled(s.header-style, words) } }
       if side == number-side and number != none { body = if side == right { body + h(1.5em) + number } else { number + h(1.5em) + body }; number = none }
-      place(side + horizon, body)
+      place(side + horizon, dy: dy, body)
     }
-    if number != none { place(number-side + horizon, number) }
+    if number != none { place(number-side + horizon, dy: dy, number) }
   }
 }
 
 // --- Images ---
 
+// Images are blank until everything is in its place, and the marks have told drawings.ts how large each of them is.
+#let blank = arguments(bytes((255,)), format: (encoding: "luma8", width: 1, height: 1))
+#let draw(path, width, height, alt: none) = {
+  mark("image", (path, width / 1pt, height / 1pt))
+  image(..files.at(path, default: blank), width: width, height: height, alt: alt, fit: "stretch")
+}
+
+// Typst only has to measure drawings (SVG). The size of anything else is known without unpacking the whole image.
+#let natural(path) = if path in sizes { let (width, height) = sizes.at(path); (width: width * 1pt, height: height * 1pt) } else { measure(image(path)) }
+
 // Fills the space, unless that would cut off more than a sliver of the image.
 #let filling(path, width, height, alt) = context {
-  let natural = measure(image(path))
-  let ratio = (natural.width / natural.height) / (width / height)
-  image(path, width: width, height: height, alt: alt, fit: if calc.min(ratio, 1 / ratio) >= 0.92 { "cover" } else { "contain" })
+  let natural = natural(path)
+  let (x, y) = (width / natural.width, height / natural.height)
+  let scale = if calc.min(x / y, y / x) >= 0.92 { calc.max(x, y) } else { calc.min(x, y) }
+  let (w, h) = (natural.width * scale, natural.height * scale)
+  block(width: width, height: height, clip: true, place(top + left, dx: (width - w) / 2, dy: (height - h) / 2, draw(path, w, h, alt: alt)))
+}
+
+// As high as this, unless it would be wider than the text.
+#let as-high-as(height, path, alt: none) = {
+  let natural = natural(path)
+  let width = calc.min(text-width, height * (natural.width / natural.height))
+  draw(path, width, width * (natural.height / natural.width), alt: alt)
 }
 
 // Inside the text area, but over the whole page.
 #let whole-page(body) = context {
-  let side = if calc.odd(here().page()) { s.inside } else { s.outside }
-  place(top + left, dx: -side * 1pt, dy: -s.top * 1pt, block(width: page-width, height: page-height, body))
+  let left-edge = if calc.odd(here().page()) { spine-slug - s.inside * 1pt } else { slug - s.outside * 1pt }
+  place(top + left, dx: left-edge, dy: slug - s.top * 1pt, block(width: page-width, height: page-height, body))
 }
 
 #let half(path, side, alt) = block(width: page-width, height: page-height, clip: true,
@@ -90,35 +114,32 @@ export const TEMPLATE = String.raw`
 #let double-page(id, path, alt, now: false) = if now or not moved.contains(id) { plate(id, half(path, left, alt)); plate(id, half(path, right, none)) }
 
 // Full pages of their own, before a chapter.
-#let own-page(id, body) = page(margin: 0pt, header: none, footer: none, { mark("plate", id); body })
+#let own-page(id, body) = page(margin: (inside: spine-slug, outside: slug, y: slug), header: none, footer: none, { mark("plate", id); body })
 #let full-page-before(id, path, alt) = own-page(id, filling(path, page-width, page-height, alt))
 #let double-page-before(id, path, alt) = { own-page(id, half(path, left, alt)); own-page(id, half(path, right, none)) }
 
 #let cover(path, alt) = context {
-  let natural = measure(image(path))
+  let natural = natural(path)
   let ratio = (natural.width / natural.height) / (page-width / page-height)
   // A cover with another shape gets a page of that shape, rather than white bands or a piece cut off
   let height = if calc.min(ratio, 1 / ratio) >= 0.96 { page-height } else { page-width * (natural.height / natural.width) }
-  page(width: page-width, height: height, margin: 0pt, header: none, footer: none, { mark("plate", "cover"); image(path, width: 100%, height: 100%, fit: "cover", alt: alt) })
+  page(width: page-width, height: height, margin: 0pt, header: none, footer: none, { mark("plate", "cover"); filling(path, page-width, height, alt) })
 }
 
 #let picture(id, path, width: auto, alt: none, caption: none) = context {
-  let natural = measure(image(path))
+  let natural = natural(path)
   // Without a size of its own, an image prints at 150 dots per inch
   let wanted = if width == auto { calc.min(text-width, natural.width * 72 / 150) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
   let label = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
   let room = lines(tune.at(id, default: (:)).at("rows", default: s.lines * 2 / 3)) - measure(label, width: text-width).height
   let wanted = calc.min(wanted, room * (natural.width / natural.height))
-  let body = align(center, { image(path, width: wanted, alt: alt); label })
+  let body = align(center, { draw(path, wanted, wanted * (natural.height / natural.width), alt: alt); label })
   let body = block(width: 100%, height: whole-lines(measure(body, width: text-width).height), breakable: false, align(horizon, body) + mark-end("picture", id))
   if floating.contains(id) { place(top, float: true, clearance: leading + step, body) }
   else { block(above: leading + step, below: leading + step, body) }
 }
 
-#let inline-picture(path, alt) = context {
-  let natural = measure(image(path))
-  box(baseline: 0.2em, image(path, height: calc.min(1em.to-absolute(), natural.height), alt: alt))
-}
+#let inline-picture(path, alt) = context box(baseline: 0.2em, as-high-as(calc.min(1em.to-absolute(), natural(path).height), path, alt: alt))
 
 // --- Openings ---
 
@@ -260,7 +281,7 @@ export const TEMPLATE = String.raw`
 #let scene-break(id) = {
   let extra = tune.at(id, default: (:)).at("gap", default: 0) * 1pt
   let body = if s.break-kind == "line" { line(length: 20%, stroke: 0.5pt) }
-    else if s.break-kind == "image" { image(s.break-image, height: s.break-size * 2pt) }
+    else if s.break-kind == "image" { context as-high-as(s.break-size * 2pt, s.break-image) }
     else { s.break-text }
   block(width: 100%, height: size, above: gap + step + extra / 2, below: gap + step + extra / 2, breakable: false, align(horizon, ornament(body)) + mark-end("break", id))
 }
@@ -381,12 +402,78 @@ export const TEMPLATE = String.raw`
   list(gutter)
 }
 
+// --- Print ---
+
+// Thin lines outside the corners that show where to cut, and dashed ones where the cover is folded.
+#let crop-marks(cut, folds: ()) = {
+  let mark(side, angle: 0deg, dash: none, ..at) = place(side, ..at, line(angle: angle, length: 14pt, stroke: (thickness: 0.25pt, dash: dash)))
+  for (edge, inwards) in ((top, 1), (bottom, -1)) {
+    let dy = inwards * 4pt
+    mark(edge + left, dx: cut, dy: dy, angle: 90deg)
+    mark(edge + right, dx: -cut, dy: dy, angle: 90deg)
+    mark(edge + left, dx: 4pt, dy: inwards * cut)
+    mark(edge + right, dx: -4pt, dy: inwards * cut)
+    for x in folds { mark(edge + left, dx: x, dy: dy, angle: 90deg, dash: "dashed") }
+  }
+}
+
+// An image over the whole of a page. Past the edges it carries on as if in a mirror, for the printer to cut off.
+#let over-page(path, width, height) = context {
+  let natural = natural(path)
+  let factor = calc.max(width / natural.width, height / natural.height)
+  let (w, h) = (natural.width * factor, natural.height * factor)
+  for column in (-1, 1, 0) {
+    for row in (-1, 1, 0) {
+      // They overlap a little, as some programs would show a thin line between them
+      place(top + left, dx: (width - w) / 2 + column * (w - 0.2pt), dy: (height - h) / 2 + row * (h - 0.2pt),
+        scale(x: if column == 0 { 100% } else { -100% }, y: if row == 0 { 100% } else { -100% }, draw(path, w, h)))
+    }
+  }
+}
+
+// The back, the spine and the front of the cover, in one piece that goes around the book.
+#let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author) = {
+  let margin = calc.max(0.25in, 0.11 * width)
+  let half(x, path, start) = place(top + left, dx: x, block(width: width + bleed, height: 100%, clip: true, place(top + left, dx: start, dy: bleed, over-page(path, width, height))))
+  set text(fill: ink, hyphenate: false)
+  if color != none { place(top + left, image(..files.at(color), width: 100%, height: 100%, fit: "stretch")) }
+  if back != none { half(0pt, back, bleed) }
+  half(bleed + width + spine, front, 0pt)
+
+  if blurb != none {
+    // The printer puts a barcode in the corner next to the spine. It takes up 2 × 1.2 inches, a quarter of an inch from the edges.
+    let room = height - margin - 1.7in
+    // Rather a shorter line somewhere than a last one with a single word
+    let dressed(size) = { set text(size: size * 1pt, costs: (runt: 1000%)); set par(justify: false, leading: 0.45em, spacing: 1em); blurb }
+    context {
+      let sizes = range(0, 40).map(i => s.size * 1.15 - i / 2).filter(size => size >= 7)
+      let fitting = sizes.find(size => measure(width: width - 2 * margin, dressed(size)).height <= room)
+      mark("blurb", fitting != none)
+      place(top + left, dx: bleed + margin, dy: bleed + margin, block(width: width - 2 * margin, height: room, align(if fitting == none { top } else { horizon }, dressed(if fitting == none { 7 } else { fitting }))))
+    }
+  }
+
+  if title != none {
+    let dressed(size, body, ..edges) = title-font(text(size: size, tracking: 0.06em, weight: if s.title-style == "bold" { "bold" } else { "regular" }, top-edge: "cap-height", bottom-edge: "baseline", ..edges, upper(body)))
+    context {
+      // The fold can be a little off, so the text stays 1/16 of an inch away from it. It looks best on half of the spine.
+      let thick = measure(dressed(10pt, title + author, top-edge: "bounds", bottom-edge: "bounds")).height
+      let long = measure(dressed(10pt, title)).width + measure(dressed(10pt, author)).width + 30pt
+      let size = calc.min(16pt, 10pt * (calc.min(spine - 0.125in, spine / 2) / thick), 10pt * ((height - 2 * margin) / long))
+      mark("spine", size >= 7pt)
+      if size >= 7pt {
+        place(top + left, dx: bleed + width, dy: bleed + margin, rotate(90deg, reflow: true, block(width: height - 2 * margin, height: spine, align(horizon, dressed(size, title) + h(1fr) + dressed(size, author)))))
+      }
+    }
+  }
+}
+
 // --- The book ---
 
 #let book(body) = {
   set document(title: s.title, author: s.author, description: s.description, date: datetime(year: s.date.at(0), month: s.date.at(1), day: s.date.at(2)))
   set page(
-    width: page-width, height: page-height,
+    width: page-width + slug + spine-slug, height: page-height + 2 * slug, foreground: if s.crop-marks { crop-marks(s.cut * 1pt) },
     margin: (inside: s.inside * 1pt, outside: s.outside * 1pt, top: s.top * 1pt, bottom: s.bottom * 1pt),
     // These are the spaces between the text and the edge of the header, rather than between the lines they're on
     header: running("header"), header-ascent: s.header-distance * 1pt - 0.8 * size - 0.2 * s.running-size * 1pt,

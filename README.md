@@ -1,6 +1,6 @@
 # ebook-conversion
 
-Turns a folder of Markdown files, or one or more Word documents, into a book: an EPUB for e-readers, and a typeset PDF to read on a screen or to print.
+Turns a folder of Markdown files, or one or more Word documents, into a book: an EPUB for e-readers, a typeset PDF for screens, and one for print, with a cover to go around it.
 
 It works in three places, and gives exactly the same book in each: on your computer, in a GitHub Action, and [on a web page](https://divillysausages.com/ebook-conversion/), where nothing is uploaded. [Pandoc](https://pandoc.org/) reads the text and [Typst](https://typst.app/open-source/) sets the pages.
 
@@ -20,12 +20,18 @@ Then, from anywhere:
 ```sh
 ebook-conversion my-novel                  # makes an EPUB and a PDF of the chapters in the folder my-novel
 ebook-conversion my-novel --pdf -o books   # just the PDF, in the folder books
-ebook-conversion my-novel --print          # a PDF for the printer
+ebook-conversion my-novel --print --cover  # a PDF for the printer, and a cover to go around it
 ebook-conversion one.docx two.docx         # these files, in this order
 ebook-conversion my-novel --init           # writes a book.yaml with settings to change
 ```
 
-The PDF for print has the same pages, as [Amazon](https://kdp.amazon.com/en_US/help/topic/G201857950) and other printers ask for them: without links, bookmarks or the cover, which they want as a separate file, and with bleed if any images run to the edge.
+Each PDF is made for what you do with it:
+
+- **For screens**, images have 72 DPI, so that the file stays light, even with many large photos. It has the cover, links and bookmarks.
+- **For print**, images have around 300 DPI, and the rest is as [Amazon](https://kdp.amazon.com/en_US/help/topic/G201857950) and other printers ask for it: no links or bookmarks, the cover in a file of its own, and bleed if any image runs to the edge. If an image is too small to print well, you're told how large it should be.
+- **The cover for print** has the back, the spine and the front in one piece, with bleed. The width of the spine follows from the paper and the number of pages, or you can set the one that your printer tells you.
+
+They have the same pages, with all of their fonts inside. The [settings](SETTINGS.md#for-print) have more for print, such as crop marks.
 
 ## In a GitHub Action
 
@@ -53,6 +59,7 @@ jobs:
         with:
           folder: my-novel
           # print: true     # Make a PDF for print as well
+          # cover: true     # And a cover for print
           # tag: my-novel   # Always update the same release, rather than making a new one
 ```
 
@@ -67,7 +74,7 @@ To put it on a site of your own, run `npm install` and `npm run build`, and copy
 ## What goes in the folder
 
 - **Chapters** are `.md` or `.docx` files, in the order of their names, with 2 before 10. They can be in subfolders. In a Word document with more than one chapter, give their titles the style Heading 1.
-- **The cover** is the image called `cover`, or else the only image that no chapter uses.
+- **The cover** is the image called `cover`, or else the only image that no chapter uses. For print, one called `back-cover` goes on the back, or else the `description` from `book.yaml`.
 - **Front and back matter** is recognised by name: `copyright.md`, `dedication.md`, `epigraph.md` or `foreword.md` go before the story, and `afterword.md` or `about-the-author.md` after it.
 - **Images** can be anywhere in the folder: `![A map](images/map.png)`. Add `{.full-page}` or `{.double-page}` to give one a page or two of its own. An image that's missing or damaged is left out, and listed when the book is made.
 - **Scene breaks** are a line with just `***`.

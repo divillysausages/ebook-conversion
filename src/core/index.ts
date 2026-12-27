@@ -1,17 +1,21 @@
 // The way in, for the command line, the GitHub Action and the web page. They only differ in where the files and the
-// two engines come from.
+// engines come from.
+import { makeCover, type Cover } from './cover.ts'
 import { makeEpub } from './epub.ts'
 import { builtIn, FALLBACK, fontFiles } from './fonts.ts'
+import { createImages, type Codec } from './images.ts'
 import { loadPandoc, type Pandoc } from './pandoc.ts'
 import { makePdf, type Pdf } from './pdf.ts'
 import type { Source } from './files.ts'
-import { assemble, chapterFiles, parseFile, type Book, type Parsed } from './read.ts'
+import { assemble, chapterFiles, parseBlurb, parseFile, type Book, type Parsed } from './read.ts'
 import { complete, type BookFile } from './settings.ts'
 import { loadTypst, type Typst } from './typst.ts'
 
 export interface Host {
   pandoc(): Promise<WebAssembly.Module>
   typst(): Promise<WebAssembly.Module>
+  /** One of the small programs that read and write images. */
+  codec(name: Codec): Promise<WebAssembly.Module>
   /** A file from the `fonts` folder. */
   font(path: string): Promise<Uint8Array>
 }
@@ -21,6 +25,9 @@ export function createConverter(host: Host) {
   let typst: { fonts: string, engine: Promise<Typst> } | undefined
   // What Pandoc made of each file, so that a change to the settings doesn't mean reading everything again
   const parsed = new WeakMap<Uint8Array, Map<string, Parsed>>()
+  const images = createImages(host.codec)
+  /** The cover for print has to know how many pages the PDF for print has, so that's kept too. */
+  const printed = new WeakMap<Book, Promise<Pdf>>()
 
   const loadedPandoc = () => pandoc ??= host.pandoc().then(loadPandoc)
 
@@ -39,6 +46,14 @@ export function createConverter(host: Host) {
     return typst.engine
   }
 
+  async function pdf(book: Book, now: Date, print = false): Promise<Pdf> {
+    if (!print) return makePdf(await typstFor(book), images, book, now, false)
+    const made = printed.get(book) ?? typstFor(book).then(typst => makePdf(typst, images, book, now, true))
+    printed.set(book, made)
+    made.catch(() => printed.delete(book))
+    return made
+  }
+
   return {
     /** Puts the book together from its files. */
     async read(source: Source, bookFile: BookFile, progress: (done: number, total: number) => void = () => {}): Promise<Book> {
@@ -55,9 +70,15 @@ export function createConverter(host: Host) {
         read.set(file, known.get(key)!)
         progress(i + 1, chapters.length)
       }
-      return assemble(source, bookFile, read)
+      const book = assemble(source, bookFile, read)
+      return { ...book, blurb: parseBlurb(await loadedPandoc(), book.settings) }
     },
     epub: async (book: Book, now: Date): Promise<Uint8Array> => makeEpub(await loadedPandoc(), book, now),
-    pdf: async (book: Book, now: Date, print = false): Promise<Pdf> => makePdf(await typstFor(book), book, now, print),
+    pdf,
+    /** The cover for print. */
+    async cover(book: Book, now: Date): Promise<Cover> {
+      const { pages } = await pdf(book, now, true)
+      return makeCover(await typstFor(book), images, book, pages, now)
+    },
   }
 }

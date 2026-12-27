@@ -87,7 +87,9 @@ suite('The page', () => {
     assert.deepEqual(requests.filter(({ url }) => url.endsWith('.bin')), [])
     await click('Download them and make my book')
     await pagesReady()
-    assert.equal(requests.filter(({ url }) => url.endsWith('.bin')).length, 2)
+    // Pandoc and Typst, and then only what the images of this book need
+    const names = requests.map(({ url }) => /([a-z-]+)-.{8}\.bin$/.exec(url)?.[1]).filter(Boolean)
+    assert.deepEqual(names.sort(), ['jpeg-decoder', 'jpeg-encoder', 'pandoc', 'typst'])
   })
 
   test('makes exactly the same book as the command line', async () => {
@@ -96,11 +98,14 @@ suite('The page', () => {
     const converter = createConverter(host)
     const book = await converter.read({ files, name: 'sample' }, findBookFile(files)!.book)
     const [epub, pdf, print] = [await save('Download EPUB'), await save('Download PDF'), await save('Download PDF for print')]
-    assert.deepEqual([epub.name, pdf.name, print.name], ['A Scandal in Bohemia.epub', 'A Scandal in Bohemia.pdf', 'A Scandal in Bohemia (print).pdf'])
     await page.getByText(/^The PDF for print has \d+ pages, with bleed\./).waitFor()
+    const cover = await save('Download Cover for print')
+    await page.getByText(/^The spine is 0\.\d+in \(\d\.\dmm\) wide, for \d+ pages of cream paper\./).waitFor()
+    assert.deepEqual([epub, pdf, print, cover].map(({ name }) => name), ['.epub', '.pdf', ' (print).pdf', ' (cover).pdf'].map(end => `A Scandal in Bohemia${end}`))
     assert.equal(Buffer.compare(epub.bytes, await converter.epub(book, NOW)), 0, 'EPUB')
     assert.equal(Buffer.compare(pdf.bytes, (await converter.pdf(book, NOW)).pdf), 0, 'PDF')
     assert.equal(Buffer.compare(print.bytes, (await converter.pdf(book, NOW, true)).pdf), 0, 'PDF for print')
+    assert.equal(Buffer.compare(cover.bytes, (await converter.cover(book, NOW)).pdf!), 0, 'cover')
   })
 
   test('takes a folder, and lets you change the title, the author and the order', async () => {
@@ -222,7 +227,7 @@ suite('The page', () => {
     await chooseFolder(folder)
     await pagesReady()
     await page.getByText('Page', { exact: true }).click()
-    await page.getByText('More options').nth(1).click()
+    await page.locator('details[open]', { hasText: 'Page size' }).getByText('More options').click()
     const margin = page.getByLabel('Inside margin (the gutter)', { exact: true })
     await margin.fill('wide')
     await margin.press('Tab')

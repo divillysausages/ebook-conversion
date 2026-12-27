@@ -16,8 +16,9 @@ const HELP = `Turns a folder of Markdown files, or Word documents, into an EPUB 
   -o, --out <folder>      Where to put the book. Without it: the current folder.
       --epub              Only make the EPUB
       --pdf               Only make the PDF
-      --print             Only make the PDF for print, without the cover and the links
-                          (use two or three of these together to make each of them)
+      --print             Only make the PDF for print, with sharper images, and without the cover and the links
+      --cover             Only make the cover for print: the back, the spine and the front
+                          (use some of these together to make each of them)
       --settings <file>   Use this file rather than the book.yaml in the folder
       --init              Write a book.yaml with the chapters and the main settings, to change as you like
   -h, --help              Show this
@@ -71,7 +72,7 @@ async function run() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      out: { type: 'string', short: 'o', default: '.' }, epub: { type: 'boolean' }, pdf: { type: 'boolean' }, print: { type: 'boolean' },
+      out: { type: 'string', short: 'o', default: '.' }, epub: { type: 'boolean' }, pdf: { type: 'boolean' }, print: { type: 'boolean' }, cover: { type: 'boolean' },
       settings: { type: 'string' }, init: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   })
@@ -107,7 +108,7 @@ async function run() {
   }
 
   const now = process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date()
-  const usual = !values.epub && !values.pdf && !values.print
+  const usual = !values.epub && !values.pdf && !values.print && !values.cover
   // Without #, as GitHub's command for making releases would take the rest of the name for a label
   const name = join(values.out, fileName(book.settings.title.replaceAll('#', '')))
   const skipped = [...book.skipped]
@@ -127,6 +128,16 @@ async function run() {
     skipped.push(...made.skipped)
     notes.push(...made.notes)
     console.log(`  ${path}  ${size(pdf)}, ${pages} pages${bleed ? ' with bleed' : ''}`)
+  }
+  if (values.cover) {
+    const path = `${name} (cover).pdf`
+    const { pdf, ...made } = await converter.cover(book, now)
+    if (pdf) {
+      await writeFile(path, pdf)
+      console.log(`  ${path}  ${size(pdf)}, ${made.size}`)
+    }
+    skipped.push(...made.skipped)
+    notes.push(...made.notes)
   }
   list('Skipped:', [...new Set(skipped)])
   list('Good to know:', [...new Set(notes)])
