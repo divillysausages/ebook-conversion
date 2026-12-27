@@ -84,8 +84,8 @@ suite('The sample book', () => {
     const book = await converter.read({ files: sample, name: 'sample' }, bookFile)
     const [screen, print, cover] = [await converter.pdf(book, NOW), await converter.pdf(book, NOW, true), await converter.cover(book, NOW)]
     const [onScreen, onPaper, around] = await Promise.all([screen.pdf, print.pdf, cover.pdf!].map(readPdf))
-    assert.ok(screen.pdf.length < 5e5, `${screen.pdf.length} bytes`)
-    assert.ok(onScreen!.pages.flatMap(({ images }) => images).every(({ dpi }) => Math.abs(dpi - 72) <= 1))
+    assert.ok(screen.pdf.length < 7e5, `${screen.pdf.length} bytes`)
+    assert.ok(onScreen!.pages.flatMap(({ images }) => images).every(({ dpi }) => Math.abs(dpi - 150) <= 1))
     for (const { pages, fonts } of [onPaper!, around!]) {
       assert.ok(pages.some(({ images }) => images.length) && pages.flatMap(({ images }) => images).every(({ dpi }) => dpi >= 299))
       assert.ok(fonts.size > 0 && [...fonts.values()].every(Boolean), 'all of its fonts')
@@ -219,7 +219,7 @@ suite('The PDF', () => {
     }
   })
 
-  test('has images at 72 DPI for screens and 300 for print, which don\'t move anything, and says which are too small', async () => {
+  test('has images at 150 DPI for screens and 300 for print, which don\'t move anything, and says which are too small', async () => {
     const widths = [1200, 800, 300, 100]
     const contents = { '1.md': `# One\n\n${widths.map(width => `Text.\n\n![](${width}.png){width=2in}`).join('\n\n')}`, ...Object.fromEntries(widths.map(width => [`${width}.png`, drawPng(width, width / 2, (x, y) => [(x * y) % 256])])) }
     const make = async (yaml: string, print: boolean) => {
@@ -229,11 +229,11 @@ suite('The PDF', () => {
       const images = pages.flatMap(({ images }) => images)
       return { dpi: images.map(({ dpi }) => dpi), notes, layout: [images.map(({ dpi, ...box }) => box), pages.map(({ lines }) => lines)] }
     }
-    const [screen, sharper, print] = await Promise.all([make('', false), make('screen-dpi: 150', false), make('', true)])
+    const [screen, lighter, print] = await Promise.all([make('', false), make('screen-dpi: 72', false), make('', true)])
     // They're never enlarged. Print only needs new versions of the ones that are far too large.
-    assert.deepEqual([screen.dpi, sharper.dpi, print.dpi], [[72, 72, 72, 50], [150, 150, 150, 50], [300, 400, 150, 50]])
-    assert.deepEqual([sharper.layout, print.layout], [screen.layout, screen.layout])
-    assert.deepEqual([screen.notes, sharper.notes], [[], []])
+    assert.deepEqual([screen.dpi, lighter.dpi, print.dpi], [[150, 150, 150, 50], [72, 72, 72, 50], [300, 400, 150, 50]])
+    assert.deepEqual([lighter.layout, print.layout], [screen.layout, screen.layout])
+    assert.deepEqual([screen.notes, lighter.notes], [[], []])
     assert.deepEqual(print.notes, ['Images look their best in print from 300 DPI. At their size on the page, these have fewer: 300.png (150 DPI, should be 600 × 300 pixels), 100.png (50 DPI, should be 600 × 300 pixels).'])
   })
 

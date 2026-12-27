@@ -27,7 +27,7 @@ ebook-conversion my-novel --init           # writes a book.yaml with settings to
 
 Each PDF is made for what you do with it:
 
-- **For screens**, images have 72 DPI, so that the file stays light, even with many large photos. It has the cover, links and bookmarks.
+- **For screens**, images have 150 DPI, so that the file stays light, even with many large photos. It has the cover, links and bookmarks.
 - **For print**, images have around 300 DPI, and the rest is as [Amazon](https://kdp.amazon.com/en_US/help/topic/G201857950) and other printers ask for it: no links or bookmarks, the cover in a file of its own, and bleed if any image runs to the edge. If an image is too small to print well, you're told how large it should be.
 - **The cover for print** has the back, the spine and the front in one piece, with bleed. The width of the spine follows from the paper and the number of pages, or you can set the one that your printer tells you.
 

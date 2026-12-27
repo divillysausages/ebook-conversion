@@ -174,7 +174,7 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | Setting | What it does | Values | Standard |
 | --- | --- | --- | --- |
 | `image-captions` | Show captions. Prints each image's description under it. | `true` or `false` | `false` |
-| `screen-dpi` | Sharpness in the PDF for screens, in DPI. Large images are made smaller, so that the file stays light. The PDF for print always has 300. | 72 to 300 | `72` |
+| `screen-dpi` | Sharpness in the PDF for screens, in DPI. Large images are made smaller, so that the file stays light. The PDF for print always has 300. | 72 to 300 | `150` |
 
 ## For print
 

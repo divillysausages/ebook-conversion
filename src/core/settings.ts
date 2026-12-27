@@ -203,7 +203,7 @@ export const SETTINGS: Setting[] = [
   { key: 'contents-title', group: 'Title and contents pages', label: 'Heading', type: 'text', default: '', more: true, help: 'Leave it empty for "Contents", in the book\'s language.' },
 
   { key: 'image-captions', group: 'Images', label: 'Show captions', type: 'toggle', default: false, help: 'Prints each image\'s description under it.' },
-  { key: 'screen-dpi', group: 'Images', label: 'Sharpness in the PDF for screens, in DPI', type: 'number', default: 72, min: 72, max: 300, step: 1, more: true, help: 'Large images are made smaller, so that the file stays light. The PDF for print always has 300.' },
+  { key: 'screen-dpi', group: 'Images', label: 'Sharpness in the PDF for screens, in DPI', type: 'number', default: 150, min: 72, max: 300, step: 1, more: true, help: 'Large images are made smaller, so that the file stays light. The PDF for print always has 300.' },
 
   { key: 'paper', group: 'For print', label: 'Paper', type: 'choice', default: 'cream', options: [['cream', 'Cream'], ['white', 'White'], ['premium-color', 'Premium colour']], help: 'Decides how wide the spine is, along with the number of pages.' },
   { key: 'spine-width', group: 'For print', label: 'Width of the spine', type: 'length', default: 'auto', help: '"auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website.' },
