@@ -1,0 +1,393 @@
+<script lang="ts">
+  import { FAMILIES } from '../core/fonts.ts'
+  import { SETTINGS, type Setting } from '../core/settings.ts'
+  import Chapters from './Chapters.svelte'
+  import Chooser from './Chooser.svelte'
+  import { DOWNLOAD, ENGINE_BYTES, supported } from './engines.ts'
+  import Field from './Field.svelte'
+  import Images from './Images.svelte'
+  import Looks from './Looks.svelte'
+  import { studio } from './studio.svelte.ts'
+
+  let scroller = $state<HTMLElement>()
+  /** On a phone, one of the two is on screen. The pages come first, as that's where it asks for the download. */
+  let view = $state<'settings' | 'pages'>('pages')
+
+  const groups = [...Map.groupBy(SETTINGS.filter(({ group, key }) => !['Look', 'Images', 'Book'].includes(group) && key !== 'cover'), ({ group }) => group)]
+  const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
+  const captions = SETTINGS.find(({ key }) => key === 'image-captions')!
+  const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
+  $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
+
+  const megabytes = (bytes: number) => Math.round(bytes / 1e6)
+
+  function optionsFor({ key, type, options }: Setting): [string, string][] | undefined {
+    if (type === 'font') return [...key === 'font' ? [] : [['', 'Same as the text']] as [string, string][], ...fonts.map((font): [string, string] => {
+      const { summary } = FAMILIES.find(({ family }) => family === font) ?? {}
+      return [font, `${font}: ${summary ?? 'your own font'}`]
+    })]
+    return options
+  }
+</script>
+
+{#snippet fields(settings: Setting[])}
+  {#each settings.filter(({ more }) => !more) as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}
+  {#if settings.some(({ more }) => more)}
+    <details class="extra">
+      <summary>More options</summary>
+      {#each settings.filter(({ more }) => more) as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}
+    </details>
+  {/if}
+{/snippet}
+
+{#snippet downloads()}
+  <button class="main" disabled={studio.engines !== 'ready' || !studio.pdf} onclick={() => studio.save('pdf')}>Download PDF</button>
+  <button class="main" disabled={studio.engines !== 'ready' || !studio.overview} onclick={() => studio.save('epub')}>Download EPUB</button>
+{/snippet}
+
+<div class="editor" data-view={view}>
+  <header>
+    <button class="plain back" onclick={() => history.back()}>All books</button>
+    <h1>{studio.settings.title || 'Your book'}</h1>
+    <div class="downloads">{@render downloads()}</div>
+  </header>
+
+  <div class="settings" bind:this={scroller}>
+    {#each studio.notices as { text, action, run } (text)}
+      <p class="notice" role="status">{text} {#if action}<button class="plain" onclick={run}>{action}</button>{/if}</p>
+    {/each}
+
+    <section>
+      <h2>Your book</h2>
+      {@render fields(about)}
+    </section>
+
+    {#if studio.files}
+      <section>
+        <h2>Chapters</h2>
+        <Chapters {scroller} />
+      </section>
+      <section>
+        <h2>Cover and images</h2>
+        <Images />
+        {#if studio.overview?.images.length}<Field setting={captions} />{/if}
+      </section>
+    {/if}
+
+    <section>
+      <h2>Look</h2>
+      <Looks />
+    </section>
+
+    {#each groups as [group, settings] (group)}
+      <details class="group">
+        <summary><h2>{group}</h2></summary>
+        <div>{@render fields(settings)}</div>
+      </details>
+    {/each}
+
+    <section>
+      <h2>Keep your settings</h2>
+      <p>This browser remembers the settings of this book, although Safari forgets them if you stay away for a week. To be sure you never lose them, or to use them on another device, download them as a file called book.yaml and put it in your book's folder. They're used whenever you add that folder here.</p>
+      {#if studio.staleBookFile}<p class="notice">The book.yaml in your folder doesn't have your latest changes. Replace it with this one, or you'll lose them the next time you add the folder.</p>{/if}
+      <button onclick={() => studio.save('yaml')}>Download book.yaml</button>
+    </section>
+  </div>
+
+  <div class="desk">
+    {#if studio.error}
+      <div class="card" role="alert">
+        <p>{studio.error}</p>
+        {#if studio.files && studio.engines === 'ready'}<button onclick={() => studio.retry()}>Try again</button>{/if}
+      </div>
+    {/if}
+    {#if studio.skipped.length || studio.overview?.notes.length}
+      <details class="card list" open>
+        <summary>{studio.skipped.length ? 'Some images were skipped' : 'Good to know'}</summary>
+        <ul>{#each [...studio.skipped, ...studio.overview?.notes ?? []] as line, i (i)}<li>{line}</li>{/each}</ul>
+      </details>
+    {/if}
+
+    {#if studio.engines === 'checking'}
+      <!-- Only for a moment -->
+    {:else if !supported}
+      <div class="card"><p>This browser can't run the converter. It needs Chrome or Edge 137, Firefox 131, or Safari 18.4 (iOS 18.4 on an iPhone or iPad), or anything newer.</p></div>
+    {:else if !studio.files}
+      <div class="card">
+        <h2>Add the text again</h2>
+        <p>Your settings for this book are here, but a web page can't keep access to your files. Drop the book's folder anywhere on this page, or choose it.</p>
+        <Chooser again />
+      </div>
+    {:else if studio.engines === 'missing'}
+      <div class="card">
+        <h2>One download first</h2>
+        <p>Two free programs turn your text into a book: Pandoc and Typst. They run in your browser, which has to download them the first time. It's {DOWNLOAD} MB, and it keeps them for the next book.</p>
+        <button class="main" onclick={() => studio.download()}>Download them and make my book</button>
+        <p class="quiet">Your text stays on this device. <a href="./licences.txt" target="_blank">Licences and source code</a></p>
+      </div>
+    {:else if studio.engines === 'downloading'}
+      <div class="card">
+        <h2>Downloading</h2>
+        <progress max={ENGINE_BYTES} value={studio.received} aria-label="Download"></progress>
+        <p class="quiet">{megabytes(studio.received)} of {megabytes(ENGINE_BYTES)} MB</p>
+      </div>
+    {:else if studio.pdf}
+      {#await import('./Pages.svelte') then { default: Pages }}
+        <div class="pages"><Pages {...studio.pdf} /></div>
+      {/await}
+    {/if}
+    {#if studio.busy}<p class={['busy', { first: !studio.pdf }]} role="status"><span class="spinner"></span>{studio.busy}</p>{/if}
+  </div>
+
+  <nav aria-label="View">
+    <button aria-pressed={view === 'pages'} onclick={() => view = 'pages'}>Pages</button>
+    <button aria-pressed={view === 'settings'} onclick={() => view = 'settings'}>Settings</button>
+  </nav>
+</div>
+
+<style>
+  .editor {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(21rem, 27rem) minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  header {
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: 1.2em;
+    grid-column: 1 / -1;
+    padding: 0.6em 1.2em;
+  }
+
+  .back {
+    flex: none;
+  }
+
+  h1 {
+    flex: 1;
+    font: 1.5em Calibri, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .downloads {
+    display: flex;
+    flex: none;
+    gap: 0.6em;
+  }
+
+  .settings {
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1.2em 1.2em 3em;
+    position: relative;
+  }
+
+  section {
+    margin-bottom: 2.2em;
+  }
+
+  h2 {
+    font: 1.35em/1.2 Calibri, Helvetica, Arial, sans-serif;
+    margin-bottom: 0.7em;
+  }
+
+  .group {
+    border-top: 1px solid var(--line);
+  }
+
+  .group:last-of-type {
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 2.2em;
+  }
+
+  .group > summary {
+    cursor: pointer;
+    padding: 0.8em 0;
+  }
+
+  .group h2 {
+    display: inline;
+  }
+
+  .group > div {
+    padding: 0.3em 0 0.8em;
+  }
+
+  .extra {
+    margin-top: 1.2em;
+  }
+
+  .extra summary {
+    color: var(--pink);
+    cursor: pointer;
+    margin-bottom: 1em;
+  }
+
+  .notice {
+    background: var(--warning);
+    border-left: 4px solid #d9a400;
+    margin-bottom: 1.2em;
+    padding: 0.7em 0.9em;
+  }
+
+  section > .notice {
+    margin-top: 1em;
+  }
+
+  section > button {
+    margin-top: 1em;
+  }
+
+  section > .notice + button {
+    margin-top: 0;
+  }
+
+  .desk {
+    background: var(--desk);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-y: auto;
+    position: relative;
+  }
+
+  .pages {
+    flex: 1;
+    min-height: 16rem;
+  }
+
+  .card {
+    background: #ffffff;
+    border-radius: 10px;
+    box-shadow: 0 1px 6px rgb(0 0 0 / 14%);
+    display: grid;
+    gap: 1em;
+    justify-items: center;
+    margin: auto;
+    max-width: 30rem;
+    padding: 1.6em;
+    text-align: center;
+    width: calc(100% - 2rem);
+  }
+
+  .card h2 {
+    margin: 0;
+  }
+
+  .card[role='alert'] {
+    margin: 1rem auto;
+  }
+
+  .list {
+    display: block;
+    flex: none;
+    margin: 1rem auto 0;
+    max-height: 40%;
+    max-width: 44rem;
+    overflow-y: auto;
+    padding: 0.8em 1.2em;
+    text-align: left;
+  }
+
+  .list summary {
+    cursor: pointer;
+    font-weight: bold;
+  }
+
+  .list ul {
+    margin: 0.5em 0 0;
+    padding-left: 1.2em;
+  }
+
+  progress {
+    accent-color: var(--pink);
+    width: 100%;
+  }
+
+  .busy {
+    align-items: center;
+    background: #ffffff;
+    border-radius: 2em;
+    box-shadow: 0 1px 6px rgb(0 0 0 / 20%);
+    display: flex;
+    gap: 0.6em;
+    padding: 0.4em 1em;
+    position: absolute;
+    right: 1rem;
+    top: 0.8rem;
+  }
+
+  .busy.first {
+    inset: 50% auto auto 50%;
+    translate: -50% -50%;
+  }
+
+  .spinner {
+    animation: spin 0.9s linear infinite;
+    border: 3px solid var(--line);
+    border-radius: 50%;
+    border-top-color: var(--pink);
+    height: 1.1em;
+    width: 1.1em;
+  }
+
+  @keyframes spin {
+    to {
+      rotate: 1turn;
+    }
+  }
+
+  nav {
+    display: none;
+  }
+
+  @media (max-width: 52rem) {
+    .editor {
+      grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    }
+
+    header {
+      flex-wrap: wrap;
+      gap: 0.5em 1em;
+      padding: 0.6em 1em;
+    }
+
+    .downloads {
+      flex: 1 0 100%;
+    }
+
+    .downloads :global(button) {
+      flex: 1;
+    }
+
+    .settings {
+      border: 0;
+    }
+
+    [data-view='settings'] .desk, [data-view='pages'] .settings {
+      display: none;
+    }
+
+    nav {
+      border-top: 1px solid var(--line);
+      display: flex;
+    }
+
+    nav button {
+      border: 0;
+      border-radius: 0;
+      flex: 1;
+      padding: 0.8em;
+    }
+
+    nav [aria-pressed='true'] {
+      box-shadow: inset 0 3px 0 var(--pink);
+      font-weight: bold;
+    }
+  }
+</style>

@@ -10,7 +10,7 @@ import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
 import { chapterNumber, roman, wordsFor } from './words.ts'
 
-export interface Pdf { pdf: Uint8Array, pages: number, /** Images that Typst can't show. */ skipped: string[] }
+export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Images that Typst can't show. */ skipped: string[] }
 
 interface PageInfo { header: string | null, footer: string | null, number: string | null }
 
@@ -44,7 +44,7 @@ export function makePdf(typst: Typst, book: Book, now: Date): Pdf {
   }
 }
 
-function layOut(typst: Typst, book: Book, now: Date): { pdf: Uint8Array, pages: number } {
+function layOut(typst: Typst, book: Book, now: Date): Omit<Pdf, 'skipped'> {
   const { settings, pictures, cover } = book
   const shape = measurePage(settings)
   const { main, contents, plates } = writeBook(book)
@@ -77,7 +77,7 @@ function layOut(typst: Typst, book: Book, now: Date): { pdf: Uint8Array, pages: 
   }
   const pdf = layout!.pdf()
   layout!.free()
-  return { pdf, pages: table.length }
+  return { pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1 }
 }
 
 /** What goes at the top and bottom of every page. */

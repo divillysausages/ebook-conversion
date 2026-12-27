@@ -6,10 +6,10 @@ import { EpubCheck } from '@likecoin/epubcheck-ts'
 import { strFromU8, strToU8, unzipSync } from 'fflate'
 import { host } from '../../cli/host.ts'
 import { plainText } from '../ast.ts'
-import type { Files } from '../files.ts'
-import { createConverter, fileName, findBookFile, withoutRoot } from '../index.ts'
+import { fileName, withoutRoot, type Files } from '../files.ts'
+import { createConverter } from '../index.ts'
 import type { Book } from '../read.ts'
-import { readBookFile, SETTINGS, type BookFile } from '../settings.ts'
+import { findBookFile, readBookFile, SETTINGS, type BookFile } from '../settings.ts'
 import { heading, pageBreak, paragraph, picture, table, word } from './word.ts'
 
 const NOW = new Date('2026-01-02T03:04:05Z')

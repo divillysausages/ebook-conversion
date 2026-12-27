@@ -2,6 +2,9 @@ node_modules/
 dist/
 out/
 
+# Made by scripts/engines.ts
+/src/web/engines/
+
 # Private or local-only: my old template and the novel used for local tests
 /legacy/
 /book-template/

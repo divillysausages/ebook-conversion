@@ -13,10 +13,13 @@
   },
   "scripts": {
     "book": "node src/cli/cli.ts",
-    "test": "node --test \"src/**/*.test.ts\"",
-    "check": "tsc --noEmit",
-    "dev": "vite",
-    "build": "vite build"
+    "test": "node --test \"src/core/**/*.test.ts\"",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "engines": "node scripts/engines.ts",
+    "dev": "npm run engines && vite",
+    "build": "npm run engines && vite build",
+    "preview": "vite preview",
+    "test:web": "npm run build && node --test \"src/web/**/*.test.ts\""
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",
@@ -27,10 +30,14 @@
   },
   "devDependencies": {
     "@likecoin/epubcheck-ts": "0.7.1",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@types/node": "26.6.12",
     "fzstd": "0.1.1",
+    "pdfjs-dist": "6.5.438",
     "playwright-core": "1.66.1",
-    "typescript": "7.1.2",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "6.0.3",
     "vite": "8.4.6"
   }
 }

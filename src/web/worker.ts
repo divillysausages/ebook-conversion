@@ -1,0 +1,113 @@
+// Runs Pandoc and Typst away from the page, so that it keeps responding while they work.
+import { decompress } from 'fzstd'
+import { everyNode, plainText } from '../core/ast.ts'
+import type { Files, Source } from '../core/files.ts'
+import { createConverter } from '../core/index.ts'
+import { placementOf, type Book } from '../core/read.ts'
+import type { BookFile, Kind, Placement, Settings } from '../core/settings.ts'
+import pandoc from './engines/pandoc.bin?url'
+import typst from './engines/typst.bin?url'
+
+/** What the page shows of a book. */
+export interface Overview {
+  settings: Settings
+  sections: { file?: string, kind: Kind, number?: number, title: string, listed: boolean }[]
+  images: { path: string, placement: Placement }[]
+  /** The author's own. */
+  fonts: string[]
+  skipped: string[]
+  notes: string[]
+}
+
+const absolute = (url: string) => new URL(url, import.meta.url).href
+const ENGINES = [pandoc, typst].map(absolute)
+const FONTS = import.meta.glob<string>('../../fonts/*/*.{ttf,otf}', { query: '?url', import: 'default', eager: true })
+const CACHE = 'ebook-conversion'
+
+/** For browsers that don't let the page keep files, as in some private windows. The download then lasts until the page is closed. */
+const memory = new Map<string, Blob>()
+
+async function stored(url: string): Promise<Blob | undefined> {
+  const response = await caches.match(url).catch(() => undefined)
+  return memory.get(url) ?? response?.blob()
+}
+
+async function fetchOrExplain(url: string): Promise<Response> {
+  const response = await fetch(url).catch(() => undefined)
+  if (!response?.ok) throw new Error('A download didn\'t work. Check your internet connection, and try again.')
+  return response
+}
+
+const unpack = async (url: string) => WebAssembly.compile(decompress(new Uint8Array(await (await stored(url))!.arrayBuffer())) as Uint8Array<ArrayBuffer>)
+
+const converter = createConverter({
+  pandoc: () => unpack(ENGINES[0]!),
+  typst: () => unpack(ENGINES[1]!),
+  font: async path => new Uint8Array(await (await fetchOrExplain(FONTS[`../../fonts/${path}`]!)).arrayBuffer()),
+})
+
+let source: Source = { files: new Map(), name: '' }
+let book: Book | undefined
+
+function overview({ settings, sections, pictures, fonts, skipped, notes }: Book): Overview {
+  const placements = new Map<string, Placement>()
+  for (const node of everyNode(sections.flatMap(({ before, blocks }) => [...before, ...blocks]))) {
+    if (node.t === 'Image') placements.set(pictures.get(node.c[2][0])!.path, placementOf(node))
+  }
+  return {
+    settings, skipped, notes,
+    sections: sections.map(({ file, kind, number, title, heading, listed }) => ({ file, kind, number, title: plainText(title) || (number === undefined ? heading : ''), listed })),
+    images: [...placements].map(([path, placement]) => ({ path, placement })),
+    fonts: fonts.map(({ family }) => family),
+  }
+}
+
+const api = {
+  async hasEngines(): Promise<boolean> {
+    return (await Promise.all(ENGINES.map(stored))).every(Boolean)
+  },
+  /** Fetches whichever engines aren't here yet. */
+  async download(): Promise<void> {
+    const cache = await caches.open(CACHE).catch(() => undefined)
+    for (const request of await cache?.keys() ?? []) if (!ENGINES.includes(request.url)) await cache!.delete(request) // Older versions
+    let received = 0
+    await Promise.all(ENGINES.map(async url => {
+      if (await stored(url)) return
+      const reader = (await fetchOrExplain(url)).body!.getReader()
+      const chunks: Uint8Array<ArrayBuffer>[] = []
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        chunks.push(part.value)
+        postMessage({ received: received += part.value.length })
+      }
+      const file = new Blob(chunks)
+      await (cache ? cache.put(url, new Response(file)) : Promise.reject(new Error())).catch(() => memory.set(url, file))
+    }))
+  },
+  async open(files: Files, name: string): Promise<void> {
+    source = { files, name }
+  },
+  async read(bookFile: BookFile): Promise<Overview> {
+    book = await converter.read(source, bookFile)
+    return overview(book)
+  },
+  pdf: (now: number) => converter.pdf(book!, new Date(now)),
+  epub: async (bookFile: BookFile, now: number) => converter.epub(await converter.read(source, bookFile), new Date(now)),
+  /** An image from a Word file, which only the converter has. */
+  async picture(path: string): Promise<Uint8Array | undefined> {
+    return [...book?.pictures.values() ?? []].find(picture => picture.path === path)?.bytes
+  },
+}
+
+export type Api = typeof api
+export type Request = { id: number, name: keyof Api, args: unknown[] }
+export type Reply = { received: number } | { id: number, result: unknown } | { id: number, error: string, broken: boolean }
+
+addEventListener('message', async ({ data: { id, name, args } }: MessageEvent<Request>) => {
+  try {
+    const result = await (api[name] as (...args: unknown[]) => Promise<unknown>)(...args)
+    postMessage({ id, result } satisfies Reply)
+  } catch (error) {
+    // After a crash inside WebAssembly, usually for lack of memory, the engines can't be trusted any more
+    postMessage({ id, error: error instanceof Error ? error.message : String(error), broken: error instanceof WebAssembly.RuntimeError || error instanceof RangeError } satisfies Reply)
+  }
+})

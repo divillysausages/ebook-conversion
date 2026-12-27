@@ -1,12 +1,12 @@
 // The way in, for the command line, the GitHub Action and the web page. They only differ in where the files and the
 // two engines come from.
 import { makeEpub } from './epub.ts'
-import { baseName, folderOf, type Files } from './files.ts'
 import { builtIn, FALLBACK, fontFiles } from './fonts.ts'
 import { loadPandoc, type Pandoc } from './pandoc.ts'
 import { makePdf, type Pdf } from './pdf.ts'
-import { assemble, chapterFiles, parseFile, type Book, type Parsed, type Source } from './read.ts'
-import { complete, readBookFile, type BookFile } from './settings.ts'
+import type { Source } from './files.ts'
+import { assemble, chapterFiles, parseFile, type Book, type Parsed } from './read.ts'
+import { complete, type BookFile } from './settings.ts'
 import { loadTypst, type Typst } from './typst.ts'
 
 export interface Host {
@@ -62,20 +62,3 @@ export function createConverter(host: Host) {
     pdf: async (book: Book, now: Date): Promise<Pdf> => makePdf(await typstFor(book), book, now),
   }
 }
-
-/** Files that all sit in one folder, as when a folder is dropped or zipped, lose that folder. It names the book. */
-export function withoutRoot(files: Files): Source {
-  const roots = new Set([...files.keys()].map(path => path.split('/')[0]!))
-  const [root] = roots
-  if (root === undefined || roots.size > 1 || files.has(root)) return { files, name: files.size === 1 ? baseName([...files.keys()][0]!).replace(/\.\w+$/, '') : '' }
-  return { files: new Map([...files].map(([path, bytes]) => [path.slice(root.length + 1), bytes])), name: root }
-}
-
-/** The settings in the folder's book.yaml, if it has one. */
-export function findBookFile(files: Files): { path: string, book: BookFile, problems: string[] } | undefined {
-  const path = [...files.keys()].find(path => /^book\.ya?ml$/i.test(baseName(path)) && !folderOf(path))
-  return path === undefined ? undefined : { path, ...readBookFile(new TextDecoder().decode(files.get(path))) }
-}
-
-/** "The Lighthouse: A Novel" becomes "The Lighthouse - A Novel", which every system accepts as a file name. */
-export const fileName = (title: string) => title.replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|\u0000-\u001F]+/g, '').replace(/\s+/g, ' ').trim().replace(/\.+$/, '').slice(0, 100) || 'book'

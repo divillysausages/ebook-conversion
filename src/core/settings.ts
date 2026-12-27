@@ -1,5 +1,6 @@
 // Every book setting, in one table. It checks book.yaml, builds the form on the web page and documents itself.
 import { parse, stringify, YAMLParseError } from 'yaml'
+import { isBookFile, type Files } from './files.ts'
 
 export type Kind = 'copyright' | 'dedication' | 'epigraph' | 'front' | 'part' | 'chapter' | 'unnumbered' | 'back'
 
@@ -122,8 +123,11 @@ export const SETTINGS: Setting[] = [
   { key: 'title', group: 'Book', label: 'Title', type: 'text', default: '' },
   { key: 'subtitle', group: 'Book', label: 'Subtitle', type: 'text', default: '', more: true },
   { key: 'author', group: 'Book', label: 'Author', type: 'text', default: '' },
-  { key: 'language', group: 'Book', label: 'Language', type: 'text', default: 'en', help: 'A language code, such as en-GB, en-US or fr. It decides the hyphenation and the style of quote marks.' },
-  { key: 'cover', group: 'Book', label: 'Cover image', type: 'text', default: '', help: 'The image to use as the cover. Leave it empty to use the one named cover, or the only image that no chapter uses.' },
+  { key: 'language', group: 'Book', label: 'Language', type: 'text', default: 'en', options: [
+    ['en', 'English'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt-PT', 'Portuguese'], ['pt-BR', 'Portuguese (Brazil)'],
+    ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['nb', 'Norwegian'], ['fi', 'Finnish'], ['pl', 'Polish'], ['cs', 'Czech'], ['ga', 'Irish'],
+  ], help: 'Decides where words are hyphenated, and the style of quote marks.' },
+  { key: 'cover', group: 'Book', label: 'Cover image', type: 'text', default: '', help: 'The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses.' },
   { key: 'publisher', group: 'Book', label: 'Publisher', type: 'text', default: '', more: true, help: 'Shown at the foot of the title page.' },
   { key: 'rights', group: 'Book', label: 'Copyright line', type: 'text', default: '', more: true, help: 'For example: © 2026 Jane Smith. Makes a copyright page if you don\'t have one.' },
   { key: 'isbn', group: 'Book', label: 'ISBN', type: 'text', default: '', more: true },
@@ -161,7 +165,7 @@ export const SETTINGS: Setting[] = [
   { key: 'hanging-punctuation', group: 'Text', label: 'Hang punctuation in the margin', type: 'toggle', default: true, more: true, help: 'Lets commas and hyphens at the end of a line poke out slightly, so the edge looks straighter.' },
 
   { key: 'chapter-number', group: 'Chapter openings', label: 'Chapter number', type: 'choice', default: 'Chapter One', options: [['none', 'No number'], ['Chapter One', 'Chapter One'], ['Chapter 1', 'Chapter 1'], ['Chapter I', 'Chapter I'], ['One', 'One'], ['1', '1'], ['I', 'I']] },
-  { key: 'chapter-number-position', group: 'Chapter openings', label: 'Number goes', type: 'choice', default: 'above', options: [['above', 'On its own line, above the title'], ['beside', 'On the same line as the title']] },
+  { key: 'chapter-number-position', group: 'Chapter openings', label: 'Where the number goes', type: 'choice', default: 'above', options: [['above', 'On its own line, above the title'], ['beside', 'On the same line as the title']] },
   { key: 'chapter-title-size', group: 'Chapter openings', label: 'Title size', type: 'size', default: '26pt' },
   { key: 'chapter-title-style', group: 'Chapter openings', label: 'Title style', type: 'choice', default: 'bold', options: [['regular', 'Regular'], ['bold', 'Bold'], ['italic', 'Italic'], ['small-caps', 'Small capitals'], ['capitals', 'Capitals']] },
   { key: 'drop-caps', group: 'Chapter openings', label: 'Start chapters with a drop cap', type: 'toggle', default: true, help: 'A large first letter.' },
@@ -266,6 +270,19 @@ export function pageSize(value: string): [width: number, height: number] | undef
   return size.every(side => side >= 144 && side <= 2000) ? size : undefined
 }
 
+/** Takes a code, or the name of a language in the list. "en-UK" is a common mistake, and "en_GB" a common spelling. */
+export function languageCode(value: string): string | undefined {
+  const text = value.trim()
+  const [named] = byKey.get('language')!.options!.find(([, name]) => name.toLowerCase() === text.toLowerCase()) ?? []
+  if (named) return named
+  try {
+    const code = Intl.getCanonicalLocales(text.replaceAll('_', '-').replace(/^en-uk$/i, 'en-GB'))[0]
+    return code && new Intl.DisplayNames('en', { type: 'language', fallback: 'none' }).of(code) ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Reads one value the way its setting expects. Returns undefined if it makes no sense. */
 export function readValue(setting: Setting, value: unknown): string | number | boolean | undefined {
   if (value === null) return typeof setting.default === 'string' && setting.type === 'text' ? '' : undefined
@@ -301,7 +318,7 @@ export function readValue(setting: Setting, value: unknown): string | number | b
     case 'break':
       return value === false || value === '' ? 'none' : String(value)
     default:
-      return String(value).trim()
+      return setting.key === 'language' ? languageCode(String(value)) : String(value).trim()
   }
 }
 
@@ -337,11 +354,18 @@ export function readBookFile(text: string): { book: BookFile, problems: string[]
   return { book, problems }
 }
 
-function hint(setting: Setting): string {
+/** The settings in the folder's book.yaml, if it has one. */
+export function findBookFile(files: Files): { path: string, book: BookFile, problems: string[] } | undefined {
+  const path = [...files.keys()].find(isBookFile)
+  return path === undefined ? undefined : { path, ...readBookFile(new TextDecoder().decode(files.get(path))) }
+}
+
+export function hint(setting: Setting): string {
   if (setting.type === 'length') return ' It should be a length, such as 0.5in or 12mm.'
   if (setting.type === 'size') return ' It should be a size, such as 11pt.'
   if (setting.type === 'toggle') return ' It should be true or false.'
   if (setting.type === 'number') return ` It should be a number from ${setting.min} to ${setting.max}.`
+  if (setting.key === 'language') return ' It should be the code of a language, such as fr or en-GB.'
   if (setting.key === 'page-size') return ' It should be a size, such as 5x8in or A5.'
   if (setting.options) return ` It can be: ${setting.options.map(([value]) => value).join(', ')}.`
   return ''

@@ -1,0 +1,114 @@
+/* Colours and headings match divillysausages.com. Components have their own styles. */
+:root {
+  --ink: #222222;
+  --quiet: #63605c;
+  --line: #dadada;
+  --pink: #b20059;
+  --pink-dark: #8c0046;
+  --pink-pale: #fbeef4;
+  --green: #007100;
+  --desk: #e9e7e3;
+  --paper: #ffffff;
+  --off-white: #f7f6f4;
+  --warning: #fff6da;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  color: var(--ink);
+  font: 16px/1.5 Helvetica, Arial, sans-serif;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--paper);
+  margin: 0;
+}
+
+h1, h2, h3, p {
+  margin: 0;
+}
+
+a {
+  color: var(--pink);
+}
+
+:focus-visible {
+  outline: 3px solid #6b9cff;
+  outline-offset: 2px;
+}
+
+button, input, select, textarea {
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  background: var(--paper);
+  border: 1px solid #a8a49e;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0.45em 0.9em;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+button.main {
+  background: var(--pink);
+  border-color: var(--pink);
+  color: #ffffff;
+  font-weight: bold;
+}
+
+button.main:hover:not(:disabled) {
+  background: var(--pink-dark);
+  color: #ffffff;
+}
+
+/* Looks like a link, but does something here */
+button.plain {
+  background: none;
+  border: 0;
+  color: var(--pink);
+  padding: 0;
+  text-decoration: underline;
+}
+
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea {
+  background: var(--paper);
+  border: 1px solid #a8a49e;
+  border-radius: 5px;
+  min-height: 2.4em;
+  padding: 0.35em 0.6em;
+  width: 100%;
+}
+
+input[type='checkbox'], input[type='radio'], input[type='range'] {
+  accent-color: var(--pink);
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}

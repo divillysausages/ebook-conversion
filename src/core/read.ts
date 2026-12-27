@@ -1,13 +1,15 @@
 // Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
 import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
-import { baseName, extension, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files } from './files.ts'
+import { baseName, extension, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import type { Pandoc } from './pandoc.ts'
-import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
+import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings, languageCode } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
 
 export interface Section {
   id: string
+  /** Where it came from. The copyright page can be made from the settings. */
+  file?: string
   kind: Kind
   /** Chapters only. */
   number?: number
@@ -40,12 +42,6 @@ export interface Book {
   skipped: string[]
   /** Other things the author should know. */
   notes: string[]
-}
-
-export interface Source {
-  files: Files
-  /** The name of the folder, or of the file if it's just one. The title of last resort. */
-  name: string
 }
 
 /** One file as Pandoc read it. Settings don't change it, so the web page keeps it between previews. */
@@ -97,7 +93,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   const given = Object.entries(chosen).filter(([key, value]) => value !== '' || !(key in found))
   const settings = complete({ ...found, ...Object.fromEntries(given) })
   settings.title ||= titleFromName(source.name) || 'Untitled'
-  settings.language = languageCode(settings.language)
+  settings.language = languageCode(settings.language) ?? 'en'
   const fonts = ownFonts(source.files, notes)
   checkFonts(settings, fonts, notes)
 
@@ -156,7 +152,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
       for (const old of part.ids) anchors.set(`${entry.file}#${old}`, old === part.headingId ? id : `${id}-${old}`)
       if (i === 0) anchors.set(`${entry.file}#`, id)
       sections.push({
-        id, kind, heading: heading.trim(), before: part.before,
+        id, file: entry.file, kind, heading: heading.trim(), before: part.before,
         title: own === undefined && part.heading ? part.heading : heading ? [text(heading.trim())] : [],
         blocks: part.blocks, listed: true,
       })
@@ -194,8 +190,9 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   })
 
   const used = new Set([...pictures.values()].map(({ path }) => path))
-  const cover = settings.cover ? findFile(settings.cover, '', source.files.keys()) : findCover(paths, used)
-  if (settings.cover && !cover) skipped.push(`${settings.cover}, the cover: it isn't in the folder.`)
+  if (/^none$/i.test(settings.cover)) settings.cover = 'none'
+  const cover = settings.cover === 'none' ? undefined : settings.cover ? findFile(settings.cover, '', source.files.keys()) : findCover(paths, used)
+  if (settings.cover && settings.cover !== 'none' && !cover) skipped.push(`${settings.cover}, the cover: it isn't in the folder.`)
   const front = cover && readImage(source.files.get(cover)!)
   if (cover && !front) skipped.push(`${cover}, the cover: it's damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.`)
   settings.cover = cover && front ? cover : ''
@@ -259,16 +256,6 @@ function details(meta: Document['meta']): Partial<Settings> {
   return Object.fromEntries(Object.entries(found).filter(([, value]) => value))
 }
 
-/** "en-UK" is a common mistake, and "en_GB" a common spelling. */
-export function languageCode(value: string): string {
-  try {
-    const code = value.trim().replaceAll('_', '-')
-    return Intl.getCanonicalLocales(/^en-uk$/i.test(code) ? 'en-GB' : code)[0] ?? 'en'
-  } catch {
-    return 'en'
-  }
-}
-
 /** Where a use of an image goes. usePicture leaves this on the image as its class. */
 export const placementOf = (image: Node) => (image.c[0] as Attributes)[1][0]!.replace('-', ' ') as Placement
 
@@ -281,12 +268,6 @@ function placementFrom(classes: string[], path: string): Placement {
   if (classes.includes('full-page') || /\b(full|single) ?page\b/.test(name)) return 'full page'
   if (classes.includes('double-page') || /\b(double|two) ?page\b/.test(name)) return 'double page'
   return 'in the text'
-}
-
-/** "03-the-lighthouse.md" is called "The Lighthouse", and "chapter1.md" is "Chapter 1". */
-function nameToTitle(file: string): string {
-  const name = withoutExtension(baseName(file)).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])0*(\d)/g, '$1 $2')
-  return titleFromName(name.replace(/^\d+[-_.\s]+(?=\D)/, '').replace(/^0+(?=\d)/, ''))
 }
 
 interface Part { heading?: Node[], headingId?: string, ids: string[], before: Node[], blocks: Node[] }

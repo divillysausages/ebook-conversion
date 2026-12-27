@@ -3,10 +3,9 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isFont, isIgnored, isImage, isText } from '../core/files.ts'
-import { createConverter, fileName, findBookFile } from '../core/index.ts'
-import type { Source } from '../core/read.ts'
-import { readBookFile, writeBookFile, type BookFile } from '../core/settings.ts'
+import { fileName, isText, isUseful, type Source } from '../core/files.ts'
+import { createConverter } from '../core/index.ts'
+import { findBookFile, readBookFile, writeBookFile, type BookFile } from '../core/settings.ts'
 import { host } from './host.ts'
 
 const HELP = `Turns a folder of Markdown files, or Word documents, into an EPUB and a PDF.
@@ -28,8 +27,7 @@ async function readFolder(folder: string): Promise<Source> {
   for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
     const full = join(entry.parentPath, entry.name)
     const path = relative(folder, full).replaceAll('\\', '/')
-    const useful = isText(path) || isImage(path) || isFont(path) || /^book\.ya?ml$/i.test(path)
-    if (entry.isFile() && useful && !isIgnored(path)) files.set(path, new Uint8Array(await readFile(full)))
+    if (entry.isFile() && isUseful(path)) files.set(path, new Uint8Array(await readFile(full)))
   }
   return { files, name: basename(folder) }
 }

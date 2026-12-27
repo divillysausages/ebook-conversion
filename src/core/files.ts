@@ -5,6 +5,12 @@ import type { ChapterEntry, Kind } from './settings.ts'
 /** Files by path, relative to the book's folder and with forward slashes. */
 export type Files = Map<string, Uint8Array>
 
+export interface Source {
+  files: Files
+  /** The name of the folder, or of the file if it's just one. The title of last resort. */
+  name: string
+}
+
 export const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 export const folderOf = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
 export const extension = (path: string) => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''
@@ -41,6 +47,21 @@ export const FONTS = ['ttf', 'otf']
 export const isText = (path: string) => TEXT.includes(extension(path))
 export const isImage = (path: string) => IMAGES.includes(extension(path))
 export const isFont = (path: string) => FONTS.includes(extension(path))
+
+/** What a book can use from a folder. */
+export const isUseful = (path: string) => !isIgnored(path) && (isText(path) || isImage(path) || isFont(path) || isBookFile(path))
+export const isBookFile = (path: string) => /^book\.ya?ml$/i.test(path)
+
+/** Files that all sit in one folder, as when a folder is dropped or zipped, lose that folder. It names the book. */
+export function withoutRoot(files: Files): Source {
+  const roots = new Set([...files.keys()].map(path => path.split('/')[0]!))
+  const [root] = roots
+  if (root === undefined || roots.size > 1 || files.has(root)) return { files, name: files.size === 1 ? withoutExtension(baseName([...files.keys()][0]!)) : '' }
+  return { files: new Map([...files].map(([path, bytes]) => [path.slice(root.length + 1), bytes])), name: root }
+}
+
+/** "The Lighthouse: A Novel" becomes "The Lighthouse - A Novel", which every system accepts as a file name. */
+export const fileName = (title: string) => title.replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|\u0000-\u001F]+/g, '').replace(/\s+/g, ' ').trim().replace(/\.+$/, '').slice(0, 100) || 'book'
 
 const COUNT = String.raw`(\d+|[ivxlc]+|one|two|three|four|five|six|seven|eight|nine|ten)`
 
@@ -164,6 +185,12 @@ export function findCover(paths: string[], usedInChapters: Set<string>): string 
 export function titleFromName(name: string): string {
   const words = name.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
   return /[A-Z]/.test(words) ? words : words.replace(/(^|\s)(\S)/g, (_, space: string, letter: string) => space + letter.toUpperCase())
+}
+
+/** "03-the-lighthouse.md" is called "The Lighthouse", and "chapter1.md" is "Chapter 1". */
+export function nameToTitle(file: string): string {
+  const name = withoutExtension(baseName(file)).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])0*(\d)/g, '$1 $2')
+  return titleFromName(name.replace(/^\d+[-_.\s]+(?=\D)/, '').replace(/^0+(?=\d)/, ''))
 }
 
 export type ImageType = 'jpeg' | 'png' | 'gif' | 'webp' | 'svg'
