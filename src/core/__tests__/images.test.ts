@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import { suite, test } from 'node:test'
 import decodeJpeg, { init as startDecoder } from '@jsquash/jpeg/decode.js'
 import encodeJpeg, { init as startEncoder } from '@jsquash/jpeg/encode.js'
+import { strToU8 } from 'fflate'
 import { host } from '../../cli/host.ts'
-import { createImages, inspect, naturalSize, type Drawing } from '../images.ts'
+import { createImages, inspect, type Drawing } from '../images.ts'
+import { createConverter } from '../index.ts'
 import { loadTypst } from '../typst.ts'
+import { readPdf } from './pdf.ts'
 import { drawPng, png } from './png.ts'
 
 const images = createImages(host.codec)
@@ -37,8 +40,12 @@ function exif(turn: number, dpi: number): Buffer {
 }
 const withExif = (jpeg: Uint8Array, turn: number, dpi: number) => new Uint8Array(Buffer.concat([jpeg.subarray(0, 2), Buffer.from('\xFF\xE1\0\x42Exif\0\0', 'latin1'), exif(turn, dpi), jpeg.subarray(2)]))
 
-/** 11811 dots in a metre are 300 in an inch. */
-const dots = Buffer.from('00002e2300002e2301', 'hex')
+/** The resolution of a PNG. The file has it in dots per metre: across, down, and a 1 for the metre. */
+function resolution(dpi: number): Record<string, Uint8Array> {
+  const pHYs = Buffer.alloc(9, 1)
+  for (const at of [0, 4]) pHYs.writeUInt32BE(Math.round(dpi / 0.0254), at)
+  return { pHYs }
+}
 /** Four colours, as in files for a printing press: 16 × 24 pixels of red. */
 const cmyk = new Uint8Array(Buffer.from('/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwAQCwwODAoQDg0OEhEQExgoGhgWFhgxIyUdKDozPTw5Mzg3QEhcTkBEV0U3OFBtUVdfYmdoZz5NcXlwZHhcZWdj/8AAFAgAGAAQBEMRAE0RAFkRAEsRAP/EABUAAQEAAAAAAAAAAAAAAAAAAAAG/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAA4EQwBNAFkASwAAPwC/QSDVIAAAAAAP/9k=', 'base64'))
 const gif = new Uint8Array(Buffer.from('GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xFF\xFF\xFF,\0\0\0\0\x02\0\x01\0\0\x02\x02\x04\x0A\0;', 'latin1'))
@@ -52,14 +59,26 @@ async function pixelsOf({ bytes, pixels }: Drawing): Promise<{ width: number, he
 const near = (color: number[], wanted: number[], name: string) => assert.ok(color.every((value, i) => Math.abs(value - wanted[i]!) < 12), `${name}: ${color.join()} should be ${wanted.join()}`)
 
 suite('Images in a PDF', () => {
-  test('are as large as Typst would make them, so that smaller ones don\'t move anything', async () => {
+  test('are printed at the same size, whatever resolution their file has', async () => {
+    const kinds = [{}, resolution(150), resolution(300)]
+    const files = Object.fromEntries(kinds.flatMap((kind, i) => [[`${i}.png`, drawPng(150, 75, flag(75), kind)], [`tiny${i}.png`, drawPng(10, 5, flag(5), kind)]]))
+    const text = `# One\n\n${kinds.map((_, i) => `![](${i}.png)\n\nText ![](tiny${i}.png)`).join('\n\n')}`
+    const converter = createConverter(host)
+    const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8(text), ...files })), name: 'Book' }, { settings: {} })
+    const { pages } = await readPdf((await converter.pdf(book, new Date('2026-01-02'))).pdf)
+    const sizes = pages.flatMap(({ images }) => images).map(({ left, bottom, right, top }) => [right - left, top - bottom].map(Math.round))
+    // On its own, 150 pixels are an inch. In a line of text, an image is as high as the letters, unless it's smaller.
+    assert.deepEqual(sizes, kinds.flatMap(() => [[72, 36], [10, 5]]))
+  })
+
+  test('are the same way up as in Typst, which would stretch them otherwise', async () => {
     const typst = await loadTypst(await host.typst(), [await host.font('merriweather/Regular.ttf')])
     const jpeg = await drawJpeg(300, 200)
-    const files = { 'PNG': drawPng(300, 200, flag(200)), 'PNG with 300 DPI': drawPng(300, 200, flag(200), { pHYs: dots }), 'turned PNG': drawPng(300, 200, flag(200), { eXIf: exif(6, 150) }), 'JPEG': jpeg, 'turned JPEG': withExif(jpeg, 6, 300), cmyk, gif }
+    const files = { 'PNG': drawPng(300, 200, flag(200)), 'turned PNG': drawPng(300, 200, flag(200), { eXIf: exif(6, 150) }), 'JPEG': jpeg, 'turned JPEG': withExif(jpeg, 6, 300), cmyk, gif }
     for (const [name, bytes] of Object.entries(files)) {
-      const layout = typst.layout({ '/main.typ': '#context { let (width, height) = measure(image("/image")); [#metadata((("size", (width / 1pt, height / 1pt), 1, 0, 0),))<marks>] }' }, new Map([['/image', bytes]]))
-      const round = (size: number[]) => size.map(side => Math.round(side * 100) / 100)
-      assert.deepEqual(round(naturalSize(bytes)), round(layout.marks[0]!.data as number[]), name)
+      const layout = typst.layout({ '/main.typ': '#context { let (width, height) = measure(image("/image")); [#metadata((("shape", width / height, 1, 0, 0),))<marks>] }' }, new Map([['/image', bytes]]))
+      const [width, height] = inspect(bytes).pixels
+      assert.equal((width / height).toFixed(3), (layout.marks[0]!.data as number).toFixed(3), name)
       layout.free()
     }
   })

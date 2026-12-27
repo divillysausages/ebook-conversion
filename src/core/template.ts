@@ -80,7 +80,8 @@ export const TEMPLATE = String.raw`
   image(..files.at(path, default: blank), width: width, height: height, alt: alt, fit: "stretch")
 }
 
-// Typst only has to measure drawings (SVG). The size of anything else is known without unpacking the whole image.
+// Typst only has to measure drawings (SVG). Anything else gets a point for each pixel, which is known without unpacking
+// the whole image. The resolution in its file doesn't count, so that the same image always has the same size.
 #let natural(path) = if path in sizes { let (width, height) = sizes.at(path); (width: width * 1pt, height: height * 1pt) } else { measure(image(path)) }
 
 // Fills the space, unless that would cut off more than a sliver of the image.
@@ -128,7 +129,7 @@ export const TEMPLATE = String.raw`
 
 #let picture(id, path, width: auto, alt: none, caption: none) = context {
   let natural = natural(path)
-  // Without a size of its own, an image prints at 150 dots per inch
+  // Without a width from the author, an image prints at 150 dots per inch
   let wanted = if width == auto { calc.min(text-width, natural.width * 72 / 150) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
   let label = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
   let room = lines(tune.at(id, default: (:)).at("rows", default: s.lines * 2 / 3)) - measure(label, width: text-width).height

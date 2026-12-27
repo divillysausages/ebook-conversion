@@ -125,27 +125,15 @@ export function createImages(load: (codec: Codec) => Promise<WebAssembly.Module>
 /** Not drawings, animations, CMYK (four colours), or anything but a JPEG that a camera has turned. */
 const canRead = ({ type, colors, turn }: ReturnType<typeof inspect>) => ['jpeg', 'png', 'webp'].includes(type) && colors !== 4 && (turn === 1 || type === 'jpeg')
 
-/** The size Typst gives an image, in points: a point for each pixel, unless the file has a resolution of its own. */
-export function naturalSize(bytes: Uint8Array): [width: number, height: number] {
-  const { pixels, dpi } = inspect(bytes)
-  return pixels.map(side => side * 72 / dpi) as [number, number]
-}
-
 /** What a file says about its image. Its size is the right way up. */
 export function inspect(bytes: Uint8Array) {
   const { type, width, height } = readImage(bytes)!
-  let [dpi, ownDpi, turn, colors] = [0, 0, 1, 3]
+  let [turn, colors] = [1, 3]
   const profile: Uint8Array[] = []
   try {
     for (const [name, data] of partsOf(bytes, type)) {
-      const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
       const startsWith = (text: string) => text === String.fromCharCode(...data.subarray(0, text.length))
-      if (['FFE1', 'eXIf', 'EXIF'].includes(name) && (name !== 'FFE1' || startsWith('Exif\0\0'))) {
-        const exif = readExif(name === 'FFE1' ? data.subarray(6) : data)
-        turn = exif.get(0x112) ?? 1
-        dpi = Math.max(exif.get(0x11A) ?? 0, exif.get(0x11B) ?? 0)
-      } else if (name === 'FFE0' && startsWith('JFIF\0') && data[7]) ownDpi = Math.max(view.getUint16(8), view.getUint16(10)) * (data[7] === 2 ? 2.54 : 1)
-      else if (name === 'pHYs' && data[8] === 1) ownDpi = Math.max(view.getUint32(0), view.getUint32(4)) * 0.0254
+      if (['FFE1', 'eXIf', 'EXIF'].includes(name) && (name !== 'FFE1' || startsWith('Exif\0\0'))) turn = readExif(name === 'FFE1' ? data.subarray(6) : data).get(0x112) ?? 1
       else if (/^FFC[^48C]$/.test(name)) colors = data[5]!
       else if (name === 'IHDR') colors = data[9]! % 4 ? 3 : 1
       else if (name === 'FFE2' && startsWith('ICC_PROFILE\0')) profile.push(data.subarray(14))
@@ -154,7 +142,7 @@ export function inspect(bytes: Uint8Array) {
     }
   } catch { /* It ends too soon. What came before is all there is. */ }
   return {
-    type, colors, turn, dpi: dpi || ownDpi || 72, pixels: (turn > 4 ? [height, width] : [width, height]) as [number, number],
+    type, colors, turn, pixels: (turn > 4 ? [height, width] : [width, height]) as [number, number],
     profile: profile.length ? new Uint8Array(profile.flatMap(part => [...part])) : undefined,
   }
 }
@@ -194,18 +182,16 @@ function isIntact(png: Uint8Array): boolean {
   return false
 }
 
-/** What a camera notes down, by its number: 0x112 is which way it was held, 0x11A and 0x11B are dots per inch. */
+/** What a camera notes down, by its number: 0x112 is which way it was held. */
 function readExif(data: Uint8Array): Map<number, number> {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const little = data[0] === 0x49
-  // Some programs put a word in front of it in a WebP. Typst doesn't read it then, so the image has another size there.
+  // Some programs put a word in front of it in a WebP. Typst doesn't read it then, and doesn't turn the image.
   if (view.getUint16(2, little) !== 42) return new Map()
   const list = view.getUint32(4, little)
   return new Map(Array.from({ length: view.getUint16(list, little) }, (_, i) => {
     const at = list + 2 + 12 * i
-    const place = view.getUint32(at + 8, little)
-    const fraction = view.getUint16(at + 2, little) === 5 && place + 8 <= data.length
-    return [view.getUint16(at, little), fraction ? view.getUint32(place, little) / (view.getUint32(place + 4, little) || 1) : view.getUint16(at + 8, little)]
+    return [view.getUint16(at, little), view.getUint16(at + 8, little)]
   }))
 }
 

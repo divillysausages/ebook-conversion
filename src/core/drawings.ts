@@ -1,6 +1,6 @@
 // Hands images to Typst. It first lays everything out with blank ones, which tells how large each of them is, and only
 // then gets the images, with the pixels for that size.
-import { inspect, naturalSize, type Drawing, type Images } from './images.ts'
+import { inspect, type Drawing, type Images } from './images.ts'
 import { typst as value } from './typst-writer.ts'
 import type { Layout, Mark, Typst } from './typst.ts'
 
@@ -21,7 +21,7 @@ export function createDrawings(typst: Typst, images: Images, originals: Map<stri
   const sizes: Record<string, [width: number, height: number]> = {}
   for (const [path, { bytes }] of originals) {
     if (path.endsWith('.svg')) drawings.set(path, { bytes }) // These are light, and Typst measures them itself
-    else sizes[path] = naturalSize(bytes)
+    else sizes[path] = inspect(bytes).pixels
   }
 
   /** What to give Typst's `image` for each of them, and the files that needs. */
