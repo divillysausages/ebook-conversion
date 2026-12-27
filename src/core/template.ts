@@ -237,12 +237,17 @@ export const TEMPLATE = String.raw`
         split = low > 0
       }
     }
-    block(width: 100%, height: lines(count), below: if split { leading } else { gap }, breakable: false, {
-      place(top + std.left, dy: 0.8 * size - small, letter)
-      if quote != none { place(top + std.left, dx: -measure(quote).width - 0.05em, quote) }
-      pad(left: side, beside)
-    })
-    below
+    if not full and measure(width: narrow, beside).height < lines(s.drop-lines - 1) - 0.1pt {
+      // A large letter next to a lone short line looks like a mistake
+      for (i, (words, rest)) in paragraphs.enumerate() { paragraph(indent: i > 0, if i == 0 { quote + initial } + words.join(" ") + rest) }
+    } else {
+      block(width: 100%, height: lines(count), below: if split { leading } else { gap }, breakable: false, {
+        place(top + std.left, dy: 0.8 * size - small, letter)
+        if quote != none { place(top + std.left, dx: -measure(quote).width - 0.05em, quote) }
+        pad(left: side, beside)
+      })
+      below
+    }
   }
   mark("to", "drop-cap")
 }

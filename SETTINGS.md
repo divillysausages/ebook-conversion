@@ -1,0 +1,178 @@
+# Settings
+
+These go in a file called `book.yaml`, in the folder with your chapters. They're all optional. The web page can write the file for you, and so can `ebook-conversion my-novel --init`.
+
+```yaml
+title: The Lamp at Gull Rock
+author: Ada Merrow
+language: en-GB
+look: classic
+page-size: A5
+
+# Without this list, chapters go in the order of their file names, with 2 before 10.
+# With it, only the files in the list are in the book.
+chapters:
+  - dedication.md
+  - the-lamp.md
+  - file: the-boat.md
+    title: The Boat
+    kind: unnumbered
+    contents: false
+
+images:
+  images/map.png: full page
+```
+
+Most settings are about the PDF. In an e-book, the reader's own app decides on the font and the size.
+
+## Chapters
+
+`title` replaces the title in the text, `contents: false` leaves a chapter out of the table of contents, and `kind` can be:
+
+- `copyright`: copyright page
+- `dedication`: dedication
+- `epigraph`: epigraph
+- `front`: front matter
+- `part`: part title
+- `chapter`: chapter
+- `unnumbered`: chapter without a number
+- `back`: back matter
+
+Without a `kind`, the name of the file or its title decides. `dedication.md` is a dedication, `part-one.md` a part title and `about-the-author.md` back matter.
+
+## Images
+
+Under `images`, each image can be `in the text`, `full page`, `double page`, `leave out`. Naming the file `map-full-page.png` or `map-double-page.png` does the same, and so does `![](map.png){.full-page}` in the text.
+
+## Looks
+
+- `standard`: Merriweather, with bold, centred titles and a drop cap.
+- `classic`: EB Garamond, small capitals and a quiet title, like a traditionally published novel.
+- `modern`: Source Serif with sans-serif titles on the left, and no drop cap.
+- `large-print`: 16pt text with wide lines and no hyphens, for easier reading.
+
+A look changes the defaults below, and your own settings change the look.
+
+## Fonts
+
+- Merriweather: Sturdy and open. Looks large for its size.
+- EB Garamond: The classic look of printed novels.
+- Crimson Text: A quiet book face, close to Minion.
+- Libre Baskerville: Wide and formal. Try it at 9pt.
+- Spectral: Light and elegant.
+- Source Serif 4: Clean and modern.
+- Source Sans 3: Without serifs. Best for titles.
+- Cormorant Garamond: Delicate and dramatic. Best for titles.
+
+To use another one, put its `.ttf` or `.otf` files in the book's folder, and use its name.
+
+## Book
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `title` | Title. | Text |  |
+| `subtitle` | Subtitle. | Text |  |
+| `author` | Author. | Text |  |
+| `language` | Language. Decides where words are hyphenated, and the style of quote marks. | The code of a language, such as `fr` or `en-GB` | `en` |
+| `cover` | Cover image. The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses. | Text |  |
+| `publisher` | Publisher. Shown at the foot of the title page. | Text |  |
+| `rights` | Copyright line. For example: © 2026 Jane Smith. Makes a copyright page if you don't have one. | Text |  |
+| `isbn` | ISBN. | Text |  |
+| `date` | Publication date. A year, or a full date like 2026-12-27. | Text |  |
+| `description` | Description. The blurb. E-book libraries show it; it isn't printed in the book. | Text |  |
+| `series` | Series. | Text |  |
+| `series-number` | Number in the series. | Text |  |
+
+## Look
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `look` | Look. A starting point. Anything else you set changes it. | `standard`, `classic`, `modern`, `large-print` | `standard` |
+
+## Page
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `page-size` | Page size. Or any other size, such as 140x210mm. | `4.25x6.87in`, `5x8in`, `129x198mm`, `5.25x8in`, `5.5x8.5in`, `A5`, `6x9in`, `A4` | `5x8in` |
+| `chapters-start-on` | Chapters start on. | `any` (the next page), `right` (a right-hand page), `left` (a left-hand page) | `any` |
+| `page-bottoms` | Bottoms of pages. Pages can end up a line short to avoid stranding a single line. "Always level" fills them again by adjusting the spacing very slightly. "On a line grid" does too, but only when the lines on facing pages still line up. | `flush` (always level), `grid` (on a line grid), `ragged` (leave them uneven) | `flush` |
+| `margin-inside` | Inside margin (the gutter). The edge at the spine. "auto" suits the page size. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
+| `margin-outside` | Outside margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
+| `margin-top` | Top margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
+| `margin-bottom` | Bottom margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
+| `bleed` | Bleed. Extra paper around the page for images that run to the edge. Printers usually ask for 0.125in, or 3mm. | A length, such as `0.5in`, `12mm` or `1.5em` | `0in` |
+| `cover-in-pdf` | Put the cover in the PDF. Turn it off for print: printers want the cover as a separate file. | `true` or `false` | `true` |
+
+## Text
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `font` | Font. One of the built-in fonts, or one of your own: put its .ttf or .otf files in the book's folder. | The name of a font | `Merriweather` |
+| `font-size` | Font size. | A size, such as `11pt` | `9pt` |
+| `line-height` | Line spacing. | 1 to 2.5 | `1.4` |
+| `justify` | Justify the text. Straight edges on both sides. | `true` or `false` | `true` |
+| `paragraph-indent` | Paragraph indent. | A length, such as `0.5in`, `12mm` or `1.5em` | `0.4in` |
+| `hyphenate` | Hyphenate long words. | `true` or `false` | `true` |
+| `paragraph-spacing` | Space between paragraphs, in lines. | 0 to 3 | `0` |
+| `avoid-single-lines` | Never leave a single line on a page. Also known as widows and orphans. | `true` or `false` | `true` |
+| `smart-quotes` | Curly quotes and proper dashes. Turns "straight" quotes into “curly” ones, -- into – and --- into —. | `true` or `false` | `true` |
+| `ligatures` | Ligatures. Joined letters, such as fi and fl. | `true` or `false` | `true` |
+| `old-style-numbers` | Old-style numbers. Numbers with tails, which sit better in running text. | `true` or `false` | `true` |
+| `hanging-punctuation` | Hang punctuation in the margin. Lets commas and hyphens at the end of a line poke out slightly, so the edge looks straighter. | `true` or `false` | `true` |
+
+## Chapter openings
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `chapter-number` | Chapter number. | `none` (no number), `Chapter One`, `Chapter 1`, `Chapter I`, `One`, `1`, `I` | `Chapter One` |
+| `chapter-number-position` | Where the number goes. | `above` (on its own line, above the title), `beside` (on the same line as the title) | `above` |
+| `chapter-title-size` | Title size. | A size, such as `11pt` | `26pt` |
+| `chapter-title-style` | Title style. | `regular`, `bold`, `italic`, `small-caps` (small capitals), `capitals` | `bold` |
+| `drop-caps` | Start chapters with a drop cap. A large first letter. | `true` or `false` | `true` |
+| `chapter-space-above` | Space above the title, in lines. | 0 to 30 | `6` |
+| `chapter-space-below` | Space below the title, in lines. | 0 to 30 | `4` |
+| `chapter-font` | Title font. Leave it empty to use the same font as the text. | The name of a font |  |
+| `chapter-align` | Title position. | `center` (centred), `left`, `right` | `center` |
+| `chapter-number-size` | Number size. | A size, such as `11pt` | `18pt` |
+| `chapter-number-dashes` | Dashes around the number. — Chapter One — | `true` or `false` | `true` |
+| `drop-cap-lines` | Drop cap height, in lines. | 2 to 6 | `3` |
+| `drop-cap-font` | Drop cap font. Leave it empty to use the same font as the text. | The name of a font |  |
+| `opening-small-caps` | Opening words in small capitals. How many words of the first line to set in small capitals. Some fonts don't have them. | 0 to 12 | `0` |
+
+## Scene breaks
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `scene-break` | Between scenes. Or any text you like, or an image from the book's folder. | `❧  ❧  ❧`, `❦`, `*  *  *`, `•  •  •`, `~`, `line` (a short line), `blank` (blank space) | `❧  ❧  ❧` |
+| `scene-break-size` | Size. | A size, such as `11pt` | `7pt` |
+
+## Headers, footers and page numbers
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `header-left-page` | Top of left-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `title` |
+| `header-right-page` | Top of right-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `chapter` |
+| `page-numbers` | Page numbers. | `bottom-center` (bottom, centred), `bottom-outside` (bottom, outside edge), `top-outside` (top, outside edge), `none` | `bottom-center` |
+| `header-align` | Header position. | `center` (centred), `outside` (outside edge), `inside` (inside edge) | `center` |
+| `header-style` | Header style. | `regular`, `italic`, `small-caps` (small capitals), `capitals` | `regular` |
+| `footer-left-page` | Bottom of left-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `none` |
+| `footer-right-page` | Bottom of right-hand pages. | `none` (nothing), `title` (book title), `author`, `chapter` (chapter title) | `none` |
+| `front-matter-numbers` | Page numbers before chapter one. | `none`, `roman` (i, ii, iii) | `none` |
+| `back-matter-numbers` | Page numbers after the last chapter. | `none`, `continue` (keep counting) | `none` |
+
+## Title and contents pages
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `title-page` | Title page. | `true` or `false` | `true` |
+| `half-title-page` | Half-title page. A first page with just the title, as many printed novels have. | `true` or `false` | `false` |
+| `contents-page` | Contents page. Every entry links to its chapter. E-books always have a table of contents in the reader's menu. | `true` or `false` | `true` |
+| `contents-extras` | List front and back matter too. | `true` or `false` | `true` |
+| `contents-dots` | Dots before the page numbers. | `true` or `false` | `false` |
+| `contents-title` | Heading. Leave it empty for "Contents", in the book's language. | Text |  |
+
+## Images
+
+| Setting | What it does | Values | Standard |
+| --- | --- | --- | --- |
+| `image-captions` | Show captions. Prints each image's description under it. | `true` or `false` | `false` |

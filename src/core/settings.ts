@@ -421,7 +421,7 @@ export function writeBookFile({ settings, chapters, images }: BookFile): string 
   }
   if (chapters?.length) document.chapters = chapters.map(entry => Object.keys(entry).length === 1 ? entry.file : entry)
   if (images && Object.keys(images).length) document.images = images
-  const header = '# Settings for this book. Keep this file in the book\'s folder, next to the chapters.\n'
+  const header = '# Settings for this book. Keep this file in the book\'s folder, next to the chapters.\n# Everything you can set: https://github.com/divillysausages/ebook-conversion/blob/main/SETTINGS.md\n'
   return header + stringify(document, { lineWidth: 0 })
 }
 

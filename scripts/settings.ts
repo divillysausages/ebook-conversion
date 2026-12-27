@@ -1,0 +1,76 @@
+// Writes SETTINGS.md (npm run settings) from the table in settings.ts. A test checks that it's up to date.
+import { writeFileSync } from 'node:fs'
+import { FAMILIES } from '../src/core/fonts.ts'
+import { KINDS, LOOKS, PLACEMENTS, SETTINGS, type Setting } from '../src/core/settings.ts'
+
+const code = (value: unknown) => `\`${value}\``
+const cell = (text: string) => text.replaceAll('|', '\\|')
+
+function values({ key, type, options, min, max }: Setting): string {
+  if (type === 'toggle') return '`true` or `false`'
+  if (type === 'font') return 'The name of a font'
+  if (type === 'length') return 'A length, such as `0.5in`, `12mm` or `1.5em`'
+  if (type === 'size') return 'A size, such as `11pt`'
+  if (type === 'number') return `${min} to ${max}`
+  if (key === 'language') return 'The code of a language, such as `fr` or `en-GB`'
+  return options?.map(([value, label]) => code(value) + (key === 'page-size' || label.toLowerCase() === value.replace('-', ' ').toLowerCase() ? '' : ` (${label[0]!.toLowerCase()}${label.slice(1)})`)).join(', ') ?? 'Text'
+}
+
+const row = (setting: Setting) => `| ${code(setting.key)} | ${cell([`${setting.label}.`, setting.help].filter(Boolean).join(' '))} | ${cell(values(setting))} | ${setting.default === '' ? '' : code(setting.default)} |`
+const groups = [...Map.groupBy(SETTINGS, ({ group }) => group)]
+
+export const settingsPage = () => `# Settings
+
+These go in a file called \`book.yaml\`, in the folder with your chapters. They're all optional. The web page can write the file for you, and so can \`ebook-conversion my-novel --init\`.
+
+\`\`\`yaml
+title: The Lamp at Gull Rock
+author: Ada Merrow
+language: en-GB
+look: classic
+page-size: A5
+
+# Without this list, chapters go in the order of their file names, with 2 before 10.
+# With it, only the files in the list are in the book.
+chapters:
+  - dedication.md
+  - the-lamp.md
+  - file: the-boat.md
+    title: The Boat
+    kind: unnumbered
+    contents: false
+
+images:
+  images/map.png: full page
+\`\`\`
+
+Most settings are about the PDF. In an e-book, the reader's own app decides on the font and the size.
+
+## Chapters
+
+\`title\` replaces the title in the text, \`contents: false\` leaves a chapter out of the table of contents, and \`kind\` can be:
+
+${Object.entries(KINDS).map(([kind, label]) => `- ${code(kind)}: ${label.toLowerCase()}`).join('\n')}
+
+Without a \`kind\`, the name of the file or its title decides. \`dedication.md\` is a dedication, \`part-one.md\` a part title and \`about-the-author.md\` back matter.
+
+## Images
+
+Under \`images\`, each image can be ${PLACEMENTS.map(code).join(', ')}. Naming the file \`map-full-page.png\` or \`map-double-page.png\` does the same, and so does \`![](map.png){.full-page}\` in the text.
+
+## Looks
+
+${Object.entries(LOOKS).map(([look, { summary }]) => `- ${code(look)}: ${summary}`).join('\n')}
+
+A look changes the defaults below, and your own settings change the look.
+
+## Fonts
+
+${FAMILIES.map(({ family, summary }) => `- ${family}: ${summary}`).join('\n')}
+
+To use another one, put its \`.ttf\` or \`.otf\` files in the book's folder, and use its name.
+
+${groups.map(([group, settings]) => `## ${group}\n\n| Setting | What it does | Values | Standard |\n| --- | --- | --- | --- |\n${settings.map(row).join('\n')}`).join('\n\n')}
+`
+
+if (import.meta.main) writeFileSync(new URL('../SETTINGS.md', import.meta.url), settingsPage())

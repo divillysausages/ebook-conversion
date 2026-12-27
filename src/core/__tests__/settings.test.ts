@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
+import { settingsPage } from '../../../scripts/settings.ts'
 import { complete, LOOKS, pageSize, readBookFile, readValue, SETTINGS, toPoints, writeBookFile } from '../settings.ts'
 
 suite('book.yaml', () => {
@@ -65,6 +67,10 @@ suite('Settings', () => {
     for (const [name, { settings }] of Object.entries(LOOKS)) {
       for (const [key, value] of Object.entries(settings)) assert.equal(readValue(SETTINGS.find(setting => setting.key === key)!, value), value, `${name}: ${key}`)
     }
+  })
+
+  test('are all explained in SETTINGS.md', () => {
+    assert.equal(readFileSync(new URL('../../../SETTINGS.md', import.meta.url), 'utf8'), settingsPage(), 'Run "npm run settings"')
   })
 
   test('lengths and page sizes', () => {

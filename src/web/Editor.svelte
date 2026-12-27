@@ -19,7 +19,6 @@
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
 
-  const megabytes = (bytes: number) => Math.round(bytes / 1e6)
 
   function optionsFor({ key, type, options }: Setting): [string, string][] | undefined {
     if (type === 'font') return [...key === 'font' ? [] : [['', 'Same as the text']] as [string, string][], ...fonts.map((font): [string, string] => {
@@ -129,7 +128,7 @@
       <div class="card">
         <h2>Downloading</h2>
         <progress max={ENGINE_BYTES} value={studio.received} aria-label="Download"></progress>
-        <p class="quiet">{megabytes(studio.received)} of {megabytes(ENGINE_BYTES)} MB</p>
+        <p class="quiet">{Math.floor(100 * studio.received / ENGINE_BYTES)}%</p>
       </div>
     {:else if studio.pdf}
       {#await import('./Pages.svelte') then { default: Pages }}

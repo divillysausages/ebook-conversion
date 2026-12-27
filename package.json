@@ -12,13 +12,13 @@
     "ebook-conversion": "src/cli/cli.ts"
   },
   "scripts": {
-    "book": "node src/cli/cli.ts",
-    "test": "node --test \"src/core/**/*.test.ts\"",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "engines": "node scripts/engines.ts",
     "dev": "npm run engines && vite",
     "build": "npm run engines && vite build",
     "preview": "vite preview",
+    "engines": "node scripts/engines.ts",
+    "settings": "node scripts/settings.ts",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"src/core/**/*.test.ts\"",
     "test:web": "npm run build && node --test \"src/web/**/*.test.ts\""
   },
   "dependencies": {
