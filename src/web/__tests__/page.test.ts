@@ -1,8 +1,8 @@
 // Uses the built page (npm run build) like an author would, in a real browser: Chrome, or another with BROWSER=webkit.
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, suite, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -20,6 +20,16 @@ const SAMPLE = fileURLToPath(new URL('../../../sample', import.meta.url))
 const temporary = mkdtempSync(join(tmpdir(), 'book-'))
 const folder = join(temporary, 'my-novel')
 
+/** The first lines of three stories by Arthur Conan Doyle. */
+const NOVEL = {
+  'front/dedication.md': 'To my old teacher',
+  'chapters/1-the-red-headed-league.md': '# The Red-Headed League\n\nI had called upon my friend, Mr. Sherlock Holmes, one day in the autumn of last year and found him in deep conversation with a very stout, florid-faced, elderly gentleman with fiery red hair.',
+  'chapters/2-a-case-of-identity.md': '# A Case of Identity\n\n“My dear fellow,” said Sherlock Holmes as we sat on either side of the fire in his lodgings at Baker Street, “life is infinitely stranger than anything which the mind of man could invent.',
+  'chapters/10-the-five-orange-pips.md': '# The Five Orange Pips\n\nWhen I glance over my notes and records of the Sherlock Holmes cases between the years ’82 and ’90, I am faced by so many which present strange and interesting features that it is no easy matter to know which to choose and which to leave.',
+  'back/about-the-author.md': '# About the Author\n\nSir Arthur Conan Doyle was born on the 22nd of May 1859.',
+}
+const NAMES = ['Dedication', 'The Red-Headed League', 'A Case of Identity', 'The Five Orange Pips', 'About the Author']
+
 let server: PreviewServer
 let browser: BrowserContext
 let page: Page
@@ -27,8 +37,11 @@ const requests: { method: string, url: string }[] = []
 const problems: string[] = []
 
 before(async () => {
-  cpSync(SAMPLE, folder, { recursive: true })
-  rmSync(join(folder, 'book.yaml'))
+  for (const [path, text] of Object.entries(NOVEL)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true })
+    writeFileSync(join(folder, path), text)
+  }
+  cpSync(join(SAMPLE, 'cover.jpg'), join(folder, 'cover.jpg'))
   server = await preview({ preview: { port: 0 }, logLevel: 'error' })
   // With a profile, as an ordinary window has, so that a reload doesn't forget everything
   browser = await (channel ? chromium : { chromium, firefox, webkit }[NAME]!).launchPersistentContext(join(temporary, 'profile'), { channel, viewport: { width: 1280, height: 900 } })
@@ -60,7 +73,7 @@ const updated = async () => {
   await pagesReady()
 }
 const save = async (name: string): Promise<{ name: string, bytes: Uint8Array }> => {
-  const [download] = await Promise.all([page.waitForEvent('download'), click(name)]) as [Download, void]
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 40_000 }), click(name)]) as [Download, void]
   return { name: download.suggestedFilename(), bytes: new Uint8Array(readFileSync(await download.path())) }
 }
 const chapters = () => page.locator('ol .name .title').allTextContents()
@@ -68,7 +81,7 @@ const contents = (epub: Uint8Array) => [...strFromU8(unzipSync(epub)['EPUB/nav.x
 
 suite('The page', () => {
   test('only downloads the engines when you say so', async () => {
-    await click('Try it with a short story')
+    await click('Try it with a Sherlock Holmes story')
     await page.getByText('One download first').waitFor()
     await page.waitForTimeout(500)
     assert.deepEqual(requests.filter(({ url }) => url.endsWith('.bin')), [])
@@ -82,36 +95,38 @@ suite('The page', () => {
       .map(entry => join(entry.parentPath, entry.name)).map(path => [path.slice(SAMPLE.length + 1).replaceAll('\\', '/'), new Uint8Array(readFileSync(path))]))
     const converter = createConverter(host)
     const book = await converter.read({ files, name: 'sample' }, findBookFile(files)!.book)
-    const [epub, pdf] = [await save('Download EPUB'), await save('Download PDF')]
-    assert.deepEqual([epub.name, pdf.name], ['The Lamp at Gull Rock.epub', 'The Lamp at Gull Rock.pdf'])
+    const [epub, pdf, print] = [await save('Download EPUB'), await save('Download PDF'), await save('Download PDF for print')]
+    assert.deepEqual([epub.name, pdf.name, print.name], ['A Scandal in Bohemia.epub', 'A Scandal in Bohemia.pdf', 'A Scandal in Bohemia (print).pdf'])
+    await page.getByText(/^The PDF for print has \d+ pages, with bleed\./).waitFor()
     assert.equal(Buffer.compare(epub.bytes, await converter.epub(book, NOW)), 0, 'EPUB')
     assert.equal(Buffer.compare(pdf.bytes, (await converter.pdf(book, NOW)).pdf), 0, 'PDF')
+    assert.equal(Buffer.compare(print.bytes, (await converter.pdf(book, NOW, true)).pdf), 0, 'PDF for print')
   })
 
   test('takes a folder, and lets you change the title, the author and the order', async () => {
     await home()
     await chooseFolder(folder)
     await pagesReady()
-    assert.deepEqual(await chapters(), ['Dedication', 'The Lamp', 'The Boat', 'The Morning', 'About the Author'])
-    await title().fill('The Goat')
-    await page.getByLabel('Author', { exact: true }).fill('Nora Pell')
-    await page.getByRole('button', { name: /^Move The Morning/ }).press('ArrowUp')
+    assert.deepEqual(await chapters(), NAMES)
+    await title().fill('Three Cases')
+    await page.getByLabel('Author', { exact: true }).fill('John Watson')
+    await page.getByRole('button', { name: /^Move The Five Orange Pips/ }).press('ArrowUp')
     await updated()
     const { name, bytes } = await save('Download EPUB')
-    assert.equal(name, 'The Goat.epub')
-    assert.deepEqual(contents(bytes).slice(0, 4), ['Chapter One: The Lamp', 'Chapter Two: The Morning', 'Chapter Three: The Boat', 'About the Author'])
-    assert.match(strFromU8(unzipSync(bytes)['EPUB/content.opf']!), /<dc:creator[^>]*>Nora Pell</)
+    assert.equal(name, 'Three Cases.epub')
+    assert.deepEqual(contents(bytes).slice(0, 4), ['Chapter One: The Red-Headed League', 'Chapter Two: The Five Orange Pips', 'Chapter Three: A Case of Identity', 'About the Author'])
+    assert.match(strFromU8(unzipSync(bytes)['EPUB/content.opf']!), /<dc:creator[^>]*>John Watson</)
   })
 
   test('chapters can be dragged into place', async () => {
-    const grip = await page.getByRole('button', { name: /^Move The Morning/ }).boundingBox()
-    const target = await page.getByRole('button', { name: /^Move The Boat/ }).boundingBox()
+    const grip = await page.getByRole('button', { name: /^Move The Five Orange Pips/ }).boundingBox()
+    const target = await page.getByRole('button', { name: /^Move A Case of Identity/ }).boundingBox()
     await page.mouse.move(grip!.x + 5, grip!.y + 10)
     await page.mouse.down()
     await page.mouse.move(target!.x + 5, target!.y + 14, { steps: 5 })
     await page.waitForTimeout(100)
     await page.mouse.up()
-    assert.deepEqual(await chapters(), ['Dedication', 'The Lamp', 'The Boat', 'The Morning', 'About the Author'])
+    assert.deepEqual(await chapters(), NAMES)
     await updated()
   })
 
@@ -120,48 +135,48 @@ suite('The page', () => {
     await updated()
     await page.reload()
     await page.getByText('Add the text again').waitFor()
-    assert.equal(await page.getByLabel('Author', { exact: true }).inputValue(), 'Nora Pell')
+    assert.equal(await page.getByLabel('Author', { exact: true }).inputValue(), 'John Watson')
     await chooseFolder(folder)
     await pagesReady() // Without another download
     assert.ok(await page.getByRole('radio', { name: /^Classic/ }).isChecked())
-    assert.equal(await page.getByRole('button', { name: 'The Goat' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Three Cases' }).count(), 0)
   })
 
   test('uses a book.yaml in the folder instead, and can write one', async () => {
     const yaml = await save('Download book.yaml')
     assert.equal(yaml.name, 'book.yaml')
-    assert.match(strFromU8(yaml.bytes), /title: The Goat\nauthor: Nora Pell\n[^]*look: classic/)
+    assert.match(strFromU8(yaml.bytes), /title: Three Cases\nauthor: John Watson\n[^]*look: classic/)
 
-    writeFileSync(join(folder, 'book.yaml'), 'title: From the File\nchapters: [chapters/2-the-boat.md, chapters/1-the-lamp]\n')
+    writeFileSync(join(folder, 'book.yaml'), 'title: From the File\nchapters: [chapters/2-a-case-of-identity.md, chapters/1-the-red-headed-league]\n')
     await home()
     await chooseFolder(folder)
     await pagesReady()
     assert.equal(await title().inputValue(), 'From the File')
-    assert.deepEqual(await chapters(), ['The Boat', 'The Lamp'])
+    assert.deepEqual(await chapters(), ['A Case of Identity', 'The Red-Headed League'])
     await page.getByText('Left out of the book').waitFor()
     await click('Go back to mine')
-    assert.equal(await title().inputValue(), 'The Goat')
+    assert.equal(await title().inputValue(), 'Three Cases')
     await updated()
   })
 
   test('keeps showing your changes without a connection', async () => {
-    const boat = page.getByLabel('Go to', { exact: true }).locator('option', { hasText: 'The Boat' })
+    const entry = page.getByLabel('Go to', { exact: true }).locator('option', { hasText: 'A Case of Identity' })
     await browser.setOffline(true)
-    await page.locator('ol .name', { hasText: 'The Boat' }).click()
+    await page.locator('ol .name', { hasText: 'A Case of Identity' }).click()
     await click('Leave out')
-    await boat.waitFor({ state: 'detached' })
+    await entry.waitFor({ state: 'detached' })
     await click('Put back')
-    await boat.waitFor({ state: 'attached' })
+    await entry.waitFor({ state: 'attached' })
     await browser.setOffline(false)
   })
 
   test('the Back button goes to the list of books, and Forward returns', async () => {
     await page.goBack()
     await page.getByText('Your books').waitFor()
-    assert.ok(await page.getByRole('button', { name: 'The Lamp at Gull Rock', exact: true }).isVisible())
+    assert.ok(await page.getByRole('button', { name: 'A Scandal in Bohemia', exact: true }).isVisible())
     await page.goForward()
     await page.getByText('Add the text again').waitFor()
-    assert.equal(await title().inputValue(), 'The Goat')
+    assert.equal(await title().inputValue(), 'Three Cases')
   })
 
   test('takes a folder that is dropped, however deep the files are', { skip: channel !== 'chrome' && 'Only Chrome can fake this' }, async () => {
@@ -170,7 +185,7 @@ suite('The page', () => {
     const devtools = await page.context().newCDPSession(page)
     for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await devtools.send('Input.dispatchDragEvent', { type, x: 600, y: 400, data: { items: [], files: [folder], dragOperationsMask: 1 } })
     await pagesReady()
-    assert.equal(await title().inputValue(), 'The Goat')
+    assert.equal(await title().inputValue(), 'Three Cases')
     assert.equal(await page.getByLabel('Cover', { exact: true }).inputValue(), 'cover.jpg')
   })
 

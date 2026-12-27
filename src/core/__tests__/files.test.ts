@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
 import { defaultOrder, findCover, findFile, isIgnored, kindFromName, orderChapters, readImage, titleFromName } from '../files.ts'
+import { png } from './png.ts'
 
 const names = (paths: string[]) => defaultOrder(paths).map(({ file }) => file)
 
@@ -95,8 +96,8 @@ suite('Images', () => {
   test('are recognised by what\'s in them', () => {
     const read = (path: string) => new Uint8Array(readFileSync(new URL(`../../../sample/${path}`, import.meta.url)))
     assert.deepEqual(readImage(read('cover.jpg')), { type: 'jpeg', width: 1600, height: 2560 })
-    assert.deepEqual(readImage(read('images/chart.png')), { type: 'png', width: 1500, height: 2400 })
-    assert.deepEqual(readImage(read('images/boat.svg')), { type: 'svg', width: 400, height: 260 })
+    assert.deepEqual(readImage(png), { type: 'png', width: 1500, height: 2400 })
+    assert.deepEqual(readImage(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260"></svg>')), { type: 'svg', width: 400, height: 260 })
     assert.equal(readImage(read('cover.jpg').subarray(0, 100_000)), undefined, 'cut off')
     assert.equal(readImage(new TextEncoder().encode('not an image')), undefined)
     assert.equal(readImage(new Uint8Array()), undefined)
@@ -104,6 +105,6 @@ suite('Images', () => {
 })
 
 test('A folder name becomes a title', () => {
-  assert.equal(titleFromName('the-lamp_at-gull-rock'), 'The Lamp At Gull Rock')
+  assert.equal(titleFromName('the-red_headed-league'), 'The Red Headed League')
   assert.equal(titleFromName('My Novel (final)'), 'My Novel (final)')
 })

@@ -40,23 +40,26 @@ export type Writer = ReturnType<typeof createWriter>
 export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, ids }: WriterOptions) {
   let count = 0
   const next = () => ++count
+  /** Lets pages.ts adjust the space around a quotation, a poem or a list. */
+  const edges = () => string(`q${next()}`)
   /** Only the outer one of nested lists gets space around it. */
   let inList = false
   const listing = (write: () => string) => {
     if (inList) return write()
     inList = true
-    const code = `listing(${write()})`
+    const code = `listing(${edges()}, ${write()})`
     inList = false
     return code
   }
   /** Double-page images by id, as pages.ts may have to move them. */
   const plates = new Map<string, unknown[]>()
 
-  function inline(node: Node): string {
+  /** `at` is its place among its neighbours. */
+  function inline(node: Node, at: number): string {
     const wrapper = WRAPPERS[node.t]
     if (wrapper) return `${wrapper}(${inlines(node.c)})`
     switch (node.t) {
-      case 'Str': return string(node.c)
+      case 'Str': return string(node.c.replace(at ? /(?<!\s)—/g : /(?<=\S)—/g, '\u2060—')) // A line can end with a dash, but shouldn't start with one
       case 'Space': case 'SoftBreak': return '" "'
       case 'LineBreak': return 'linebreak()'
       case 'Quoted': case 'Cite': return inlines(node.c[1])
@@ -97,8 +100,8 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
         return `subheading(${typst(id && ids.has(id) ? id : null)}, ${Math.max(1, level - 1)}, ${inlines(heading)})`
       }
       case 'HorizontalRule': return `${breaks ? 'scene-break' : 'blank-line'}(${string(`b${next()}`)})`
-      case 'BlockQuote': return `quotation(${nested(node.c)})`
-      case 'LineBlock': return `verse((${node.c.map((row: Node[]) => inlines(row.map((part, i) => i || part.t !== 'Str' ? part : text((part.c as string).replace(/^\s+/, space => '\u00A0'.repeat(space.length))))) + ',').join(' ')}))`
+      case 'BlockQuote': return `quotation(${edges()}, ${nested(node.c)})`
+      case 'LineBlock': return `verse(${edges()}, (${node.c.map((row: Node[]) => inlines(row.map((part, i) => i || part.t !== 'Str' ? part : text((part.c as string).replace(/^\s+/, space => '\u00A0'.repeat(space.length))))) + ',').join(' ')}))`
       case 'BulletList': return listing(() => `list(${node.c.map((item: Node[]) => nested(item, false)).join(', ')})`)
       case 'OrderedList': {
         const [[start, style, delimiter], items] = node.c as [[number, Node, Node], Node[][]]
@@ -106,7 +109,7 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
         return listing(() => `enum(start: ${start}, numbering: ${string(delimiter.t === 'TwoParens' ? `(${sign})` : delimiter.t === 'OneParen' ? `${sign})` : `${sign}.`)}, ${items.map(item => nested(item, false)).join(', ')})`)
       }
       case 'DefinitionList': return listing(() => `terms(${node.c.map(([term, definitions]: [Node[], Node[][]]) => `terms.item(${inlines(term)}, ${sequence(definitions.map(definition => nested(definition, false)))})`).join(', ')})`)
-      case 'CodeBlock': return `code(raw(block: true, ${string(node.c[1])}))`
+      case 'CodeBlock': return `code(${edges()}, raw(block: true, ${string(node.c[1])}))`
       case 'Table': return table(node)
       case 'Div': {
         const [[id, classes], inside] = node.c as [Attributes, Node[]]

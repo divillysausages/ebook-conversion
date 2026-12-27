@@ -1,6 +1,6 @@
 # ebook-conversion
 
-Turns a folder of Markdown files, or one or more Word documents, into a book: a typeset PDF for print, and an EPUB for e-readers.
+Turns a folder of Markdown files, or one or more Word documents, into a book: an EPUB for e-readers, and a typeset PDF to read on a screen or to print.
 
 It works in three places, and gives exactly the same book in each: on your computer, in a GitHub Action, and [on a web page](https://divillysausages.com/ebook-conversion/), where nothing is uploaded. [Pandoc](https://pandoc.org/) reads the text and [Typst](https://typst.app/open-source/) sets the pages.
 
@@ -20,9 +20,12 @@ Then, from anywhere:
 ```sh
 ebook-conversion my-novel                  # makes an EPUB and a PDF of the chapters in the folder my-novel
 ebook-conversion my-novel --pdf -o books   # just the PDF, in the folder books
+ebook-conversion my-novel --print          # a PDF for the printer
 ebook-conversion one.docx two.docx         # these files, in this order
 ebook-conversion my-novel --init           # writes a book.yaml with settings to change
 ```
+
+The PDF for print has the same pages, as [Amazon](https://kdp.amazon.com/en_US/help/topic/G201857950) and other printers ask for them: without links, bookmarks or the cover, which they want as a separate file, and with bleed if any images run to the edge.
 
 ## In a GitHub Action
 
@@ -49,6 +52,7 @@ jobs:
       - uses: divillysausages/ebook-conversion@v1
         with:
           folder: my-novel
+          # print: true     # Make a PDF for print as well
           # tag: my-novel   # Always update the same release, rather than making a new one
 ```
 

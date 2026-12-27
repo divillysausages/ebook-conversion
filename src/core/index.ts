@@ -58,6 +58,6 @@ export function createConverter(host: Host) {
       return assemble(source, bookFile, read)
     },
     epub: async (book: Book, now: Date): Promise<Uint8Array> => makeEpub(await loadedPandoc(), book, now),
-    pdf: async (book: Book, now: Date): Promise<Pdf> => makePdf(await typstFor(book), book, now),
+    pdf: async (book: Book, now: Date, print = false): Promise<Pdf> => makePdf(await typstFor(book), book, now, print),
   }
 }

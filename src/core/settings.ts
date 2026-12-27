@@ -46,7 +46,6 @@ export interface Settings {
   'chapters-start-on': string
   'page-bottoms': string
   'bleed': string
-  'cover-in-pdf': boolean
 
   'font': string
   'font-size': string
@@ -148,8 +147,7 @@ export const SETTINGS: Setting[] = [
   { key: 'margin-outside', group: 'Page', label: 'Outside margin', type: 'length', default: 'auto', more: true },
   { key: 'margin-top', group: 'Page', label: 'Top margin', type: 'length', default: 'auto', more: true },
   { key: 'margin-bottom', group: 'Page', label: 'Bottom margin', type: 'length', default: 'auto', more: true },
-  { key: 'bleed', group: 'Page', label: 'Bleed', type: 'length', default: '0in', more: true, help: 'Extra paper around the page for images that run to the edge. Printers usually ask for 0.125in, or 3mm.' },
-  { key: 'cover-in-pdf', group: 'Page', label: 'Put the cover in the PDF', type: 'toggle', default: true, help: 'Turn it off for print: printers want the cover as a separate file.' },
+  { key: 'bleed', group: 'Page', label: 'Bleed', type: 'length', default: 'auto', more: true, help: 'Extra paper around the pages of the PDF for print, for images that run to the edge. "auto" adds 0.125in if there are any.' },
 
   { key: 'font', group: 'Text', label: 'Font', type: 'font', default: 'Merriweather', help: 'One of the built-in fonts, or one of your own: put its .ttf or .otf files in the book\'s folder.' },
   { key: 'font-size', group: 'Text', label: 'Font size', type: 'size', default: '9pt' },

@@ -10,7 +10,7 @@ import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
 import { chapterNumber, roman, wordsFor } from './words.ts'
 
-export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Images that Typst can't show. */ skipped: string[], /** Other things the author should know. */ notes: string[] }
+export interface Pdf { pdf: Uint8Array, pages: number, /** The page where the story begins. */ start: number, /** Whether the pages are larger, for the printer to trim. */ bleed: boolean, /** Images that Typst can't show. */ skipped: string[], /** Other things the author should know. */ notes: string[] }
 
 interface PageInfo { header: string | null, footer: string | null, number: string | null }
 
@@ -20,10 +20,16 @@ const STORY = ['chapter', 'unnumbered', 'part']
 /** Laying out again only takes a fraction of the first time, and it's nearly always done after four. */
 const MOST_ROUNDS = 12
 
-export function makePdf(typst: Typst, book: Book, now: Date): Pdf {
+/**
+ * One version is to read on a screen. The other is to print, and has what printers ask for: no links, bookmarks or
+ * details of the book, bleed if it needs it, and no cover, as that's a separate file.
+ */
+export function makePdf(typst: Typst, whole: Book, now: Date, print: boolean): Pdf {
+  const { cover: front, ...inside } = whole
+  const book: Book = print ? inside : whole
   const notes = missingCharacters(book, typst.characters)
   try {
-    return { ...layOut(typst, book, now), skipped: [], notes }
+    return { ...layOut(typst, book, now, print), skipped: [], notes }
   } catch (error) {
     if (!(error instanceof TypstError)) throw error
     // An image can look fine until Typst reads all of it. The book is made without it.
@@ -41,7 +47,7 @@ export function makePdf(typst: Typst, book: Book, now: Date): Pdf {
     const pictures = new Map([...book.pictures].filter(([name]) => !broken.some(([other]) => other === name)))
     const { cover: _, ...rest } = book
     const skipped = [...broken.map(([, { path }]) => path), ...cover === book.cover ? [] : [book.settings.cover]]
-    return { ...layOut(typst, { ...rest, pictures, ...cover ? { cover } : {} }, now), skipped: skipped.map(path => `${path}, in the PDF: it's damaged. Save it again as a JPEG or PNG.`), notes }
+    return { ...layOut(typst, { ...rest, pictures, ...cover ? { cover } : {} }, now, print), skipped: skipped.map(path => `${path}, in the PDF: it's damaged. Save it again as a JPEG or PNG.`), notes }
   }
 }
 
@@ -65,11 +71,12 @@ function missingCharacters({ settings, sections }: Book, characters: Set<number>
   return missing.size ? [`The PDF has a box instead of ${some(missing, 20, ' ')} (in ${some(places, 3, ', ')}), because its fonts don't have ${missing.size > 1 ? 'them' : 'it'}. Put a font that does in the book's folder, as a .ttf or .otf file.`] : []
 }
 
-function layOut(typst: Typst, book: Book, now: Date): Omit<Pdf, 'skipped' | 'notes'> {
+function layOut(typst: Typst, book: Book, now: Date, print: boolean): Omit<Pdf, 'skipped' | 'notes'> {
   const { settings, pictures, cover } = book
-  const shape = measurePage(settings)
+  const bleed = print ? bleedFor(book) : 0
+  const shape = measurePage(settings, bleed)
   const { main, contents, plates } = writeBook(book)
-  const constants = `#let s = ${value(describe(book, shape, now))}`
+  const constants = `#let s = ${value(describe(book, shape, now, print))}`
   const images = new Map([...pictures].map(([name, { bytes }]) => [`/images/${name}`, bytes]))
   if (cover) images.set(`/images/${cover.name}`, cover.bytes)
 
@@ -98,7 +105,7 @@ function layOut(typst: Typst, book: Book, now: Date): Omit<Pdf, 'skipped' | 'not
   }
   const pdf = layout!.pdf()
   layout!.free()
-  return { pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1 }
+  return { pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0 }
 }
 
 /** What goes at the top and bottom of every page. */
@@ -129,15 +136,22 @@ function headersAndNumbers({ settings, sections, cover }: Book, marks: Mark[]): 
     const side = page % 2 ? 'right' : 'left'
     const number = page >= backStart ? (settings['back-matter-numbers'] === 'continue' ? String(page - mainStart + 1) : null)
       : page >= mainStart ? String(page - mainStart + 1)
-        : settings['front-matter-numbers'] === 'roman' ? roman(page - (cover && settings['cover-in-pdf'] ? 2 : 0)).toLowerCase() : null
+        : settings['front-matter-numbers'] === 'roman' ? roman(page - (cover ? 2 : 0)).toLowerCase() : null
     return { header: running(`header-${side}-page`), footer: running(`footer-${side}-page`), number }
   })
   return { table, starts }
 }
 
+/** Images that run to the edge have to run a little past it, as no printer cuts paper in exactly the right place. */
+function bleedFor({ settings, sections }: Book): number {
+  if (settings.bleed !== 'auto') return toPoints(settings.bleed) ?? 0
+  const images = [...everyNode(sections.map(({ before, blocks }) => [before, blocks]))].filter(({ t }) => t === 'Image')
+  return images.some(image => ['full page', 'double page'].includes(placementOf(image))) ? 9 : 0
+}
+
 type PageSize = ReturnType<typeof measurePage>
 
-function measurePage(settings: Settings) {
+function measurePage(settings: Settings, bleed: number) {
   const [width, height] = pageSize(settings['page-size'])!
   const size = toPoints(settings['font-size'])!
   const step = size * settings['line-height']
@@ -149,11 +163,10 @@ function measurePage(settings: Settings) {
   const textWidth = width - inside - outside
   if (textWidth < size * 10 || lines < 8) throw new Error('The margins leave no room for the text. Make them smaller, or the page larger.')
   const textHeight = lines * step - (step - size)
-  // Bleed goes around the paper, except at the spine
-  const bleed = toPoints(settings.bleed) ?? 0
   // Headers and page numbers stay half an inch from the edge of the paper, as long as that leaves space above the text
   const distance = (usual: number, room: number) => Math.min(usual * step, Math.max(1.3 * step, room - 36))
   const bottom = height - top - textHeight
+  // Bleed goes around the paper, except at the spine
   return {
     size, step, lines, inside, textWidth, outside: outside + bleed, top: top + bleed, bottom: bottom + bleed - 0.1,
     width: width + bleed, height: height + 2 * bleed, bleed,
@@ -163,7 +176,7 @@ function measurePage(settings: Settings) {
 }
 
 /** Everything the template needs to know, apart from the text. */
-function describe({ settings, sections, pictures, fonts }: Book, page: PageSize, now: Date) {
+function describe({ settings, sections, pictures, fonts }: Book, page: PageSize, now: Date, print: boolean) {
   const [lang, region] = settings.language.split('-')
   const size = (key: 'chapter-title-size' | 'chapter-number-size' | 'scene-break-size') => toPoints(settings[key], page.size)!
   const smallCaps = (family: string) => fonts.find(font => font.family === family)?.smallCaps ?? !['Crimson Text', 'Libre Baskerville'].includes(builtIn(family)!.family)
@@ -173,7 +186,7 @@ function describe({ settings, sections, pictures, fonts }: Book, page: PageSize,
   const breakImage = [...pictures].find(([, { path }]) => path === settings['scene-break'])
   const [numberEdge, numberSide] = settings['page-numbers'].split('-')
   return {
-    title: settings.title, author: settings.author, description: settings.description || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()],
+    print, title: print ? null : settings.title, author: print ? [] : settings.author, description: print ? null : settings.description || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()],
     size: page.size, step: page.step, lines: page.lines, 'text-width': page.textWidth, 'page-width': page.width, 'page-height': page.height,
     inside: page.inside, outside: page.outside, top: page.top, bottom: page.bottom, 'header-distance': page.headerDistance, 'footer-distance': page.footerDistance,
     'paragraph-gap': settings['paragraph-spacing'], indent: toPoints(settings['paragraph-indent'], page.size)!,
@@ -199,8 +212,10 @@ export function sectionName({ kind, number, label: ownLabel, title, heading }: S
   if (ownLabel) return heading
   const words = plainText(title).trim()
   if (number === undefined || kind !== 'chapter' || settings['chapter-number'] === 'none') return words || heading
-  const label = chapterNumber(number, settings['chapter-number'], settings.language)
-  return words ? `${label}${/^chapter/i.test(settings['chapter-number']) ? ':' : '.'} ${words}` : label
+  const style = settings['chapter-number']
+  const full = /^chapter/i.test(style)
+  // On its own, a number at the top of a page would look like the number of the page
+  return words ? `${chapterNumber(number, style, settings.language)}${full ? ':' : '.'} ${words}` : chapterNumber(number, full ? style : `Chapter ${style}`, settings.language)
 }
 
 /** The parts of a book in order, with the pages that the author doesn't have to write. */
@@ -218,9 +233,10 @@ function writeBook(book: Book) {
   const code: string[] = ['#import "/template.typ": *', '#import "/data.typ": entries', '#show: book']
   const start = (to?: string) => code.push(`#pagebreak(weak: true${to ? `, to: "${to}"` : ''})`)
 
-  if (cover && settings['cover-in-pdf']) code.push(`#cover("/images/${cover.name}", ${value(settings.title)})`)
+  // These numbers are for the page box of a PDF reader. The cover has letters, so that no number is there twice.
+  if (cover) code.push('#set page(numbering: "A")', `#cover("/images/${cover.name}", ${value(settings.title)})`)
   start('odd')
-  code.push('#counter(page).update(1)')
+  code.push('#set page(numbering: "i")', '#counter(page).update(1)')
   if (settings['half-title-page']) {
     code.push(`#half-title(${value(settings.title)}, ${value(words(settings.title))})`)
     start('odd')
@@ -240,7 +256,7 @@ function writeBook(book: Book) {
   sections.forEach((section, i) => {
     const { id, kind, number, label: ownLabel, title, before, blocks, listed } = section
     const quiet = QUIET.includes(kind)
-    if (contentsDue && !quiet && title.length) addContents()
+    if (contentsDue && !quiet && (title.length || number !== undefined)) addContents()
     const to = i === mainStart || kind === 'part' ? 'odd' : kind === 'copyright' ? (i === 0 && settings['title-page'] ? 'even' : undefined) : quiet ? 'odd' : side
     for (const image of before) {
       const double = placementOf(image.c[0]) === 'double page'

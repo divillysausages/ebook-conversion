@@ -40,8 +40,10 @@
 {/snippet}
 
 {#snippet downloads()}
-  <button class="main" disabled={studio.engines !== 'ready' || !studio.pdf} onclick={() => studio.save('pdf')}>Download PDF</button>
-  <button class="main" disabled={studio.engines !== 'ready' || !studio.overview} onclick={() => studio.save('epub')}>Download EPUB</button>
+  <span>Download</span>
+  {#each [['epub', 'EPUB'], ['pdf', 'PDF'], ['print', 'PDF for print']] as const as [kind, label] (kind)}
+    <button class="main" aria-label="Download {label}" disabled={studio.engines !== 'ready' || !(kind === 'epub' ? studio.overview : studio.pdf)} onclick={() => studio.save(kind)}>{label}</button>
+  {/each}
 {/snippet}
 
 <div class="editor" data-view={view}>
@@ -173,6 +175,7 @@
   }
 
   .downloads {
+    align-items: center;
     display: flex;
     flex: none;
     gap: 0.6em;
@@ -358,10 +361,13 @@
 
     .downloads {
       flex: 1 0 100%;
+      flex-wrap: wrap;
+      gap: 0.4em;
     }
 
-    .downloads :global(button) {
-      flex: 1;
+    .downloads button {
+      flex: 1 0 auto;
+      padding-inline: 0.5em;
     }
 
     .settings {

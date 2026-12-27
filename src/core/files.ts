@@ -181,7 +181,7 @@ export function findCover(paths: string[], usedInChapters: Set<string>): string 
     ?? images.find(path => !usedInChapters.has(path) && !/\b(back|author|logo|ornament|scene)\b/.test(named(path)))
 }
 
-/** "the-lamp-at-gull-rock" becomes "The Lamp At Gull Rock". A name with capitals is left alone. */
+/** "the-red-headed-league" becomes "The Red Headed League". A name with capitals is left alone. */
 export function titleFromName(name: string): string {
   const words = name.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
   return /[A-Z]/.test(words) ? words : words.replace(/(^|\s)(\S)/g, (_, space: string, letter: string) => space + letter.toUpperCase())

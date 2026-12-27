@@ -91,7 +91,7 @@ const api = {
     book = await converter.read(source, bookFile)
     return overview(book)
   },
-  pdf: (now: number) => converter.pdf(book!, new Date(now)),
+  pdf: (now: number, print: boolean) => converter.pdf(book!, new Date(now), print),
   epub: async (bookFile: BookFile, now: number) => converter.epub(await converter.read(source, bookFile), new Date(now)),
   /** An image from a Word file, which only the converter has. */
   async picture(path: string): Promise<Uint8Array | undefined> {

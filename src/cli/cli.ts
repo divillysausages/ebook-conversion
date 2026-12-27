@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The command: a folder or some files in, an EPUB and a PDF out.
+// The command: a folder or some files in, an EPUB and PDFs out.
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -16,6 +16,8 @@ const HELP = `Turns a folder of Markdown files, or Word documents, into an EPUB 
   -o, --out <folder>      Where to put the book. Without it: the current folder.
       --epub              Only make the EPUB
       --pdf               Only make the PDF
+      --print             Only make the PDF for print, without the cover and the links
+                          (use two or three of these together to make each of them)
       --settings <file>   Use this file rather than the book.yaml in the folder
       --init              Write a book.yaml with the chapters and the main settings, to change as you like
   -h, --help              Show this
@@ -69,7 +71,7 @@ async function run() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      out: { type: 'string', short: 'o', default: '.' }, epub: { type: 'boolean' }, pdf: { type: 'boolean' },
+      out: { type: 'string', short: 'o', default: '.' }, epub: { type: 'boolean' }, pdf: { type: 'boolean' }, print: { type: 'boolean' },
       settings: { type: 'string' }, init: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   })
@@ -105,7 +107,7 @@ async function run() {
   }
 
   const now = process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date()
-  const both = !values.epub && !values.pdf
+  const usual = !values.epub && !values.pdf && !values.print
   // Without #, as GitHub's command for making releases would take the rest of the name for a label
   const name = join(values.out, fileName(book.settings.title.replaceAll('#', '')))
   const skipped = [...book.skipped]
@@ -113,20 +115,21 @@ async function run() {
   await mkdir(values.out, { recursive: true })
   const chapters = book.sections.filter(({ kind }) => kind === 'chapter').length
   console.log(`${book.settings.title}${book.settings.author ? ` by ${book.settings.author}` : ''}, ${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}\n`)
-  if (both || values.epub) {
+  if (usual || values.epub) {
     const epub = await converter.epub(book, now)
     await writeFile(`${name}.epub`, epub)
     console.log(`  ${name}.epub  ${size(epub)}`)
   }
-  if (both || values.pdf) {
-    const made = await converter.pdf(book, now)
-    await writeFile(`${name}.pdf`, made.pdf)
+  for (const print of [...usual || values.pdf ? [false] : [], ...values.print ? [true] : []]) {
+    const path = `${name}${print ? ' (print)' : ''}.pdf`
+    const { pdf, pages, bleed, ...made } = await converter.pdf(book, now, print)
+    await writeFile(path, pdf)
     skipped.push(...made.skipped)
     notes.push(...made.notes)
-    console.log(`  ${name}.pdf  ${size(made.pdf)}, ${made.pages} pages`)
+    console.log(`  ${path}  ${size(pdf)}, ${pages} pages${bleed ? ' with bleed' : ''}`)
   }
-  list('Skipped:', skipped)
-  list('Good to know:', notes)
+  list('Skipped:', [...new Set(skipped)])
+  list('Good to know:', [...new Set(notes)])
 }
 
 const size = (bytes: Uint8Array) => bytes.length < 1e6 ? `${Math.ceil(bytes.length / 1000)} kB` : `${(bytes.length / 1e6).toFixed(1)} MB`

@@ -173,7 +173,7 @@ export const TEMPLATE = String.raw`
   mark("section", id)
   if opening == none { [#metadata(none)#label(id)] } else {
     show heading: _ => opener(..opening, extra: tune.at(id, default: (:)).at("gap", default: 0))
-    [#heading(level: level, outlined: false, bookmarked: listed, name)#label(id)]
+    [#heading(level: level, outlined: false, bookmarked: listed and not s.print, name)#label(id)]
   }
   body
 }
@@ -192,7 +192,7 @@ export const TEMPLATE = String.raw`
   for (key, trackings) in probes.at(str(id), default: ()) { probe(key, trackings, body) }
   if own == none { body } else {
     let own-leading = leading + own.at("leading", default: 0) * 1pt
-    if "gap" in own { v(gap + own.gap * 1pt, weak: true) }
+    if "gap" in own { v(own.gap * 1pt) } // on top of the usual space
     set text(tracking: own.at("tracking", default: 0) * 1em)
     set par(leading: own-leading)
     body
@@ -285,15 +285,20 @@ export const TEMPLATE = String.raw`
   if id == none { element } else [#element#label(id)]
 }
 
-// Letters, signs and quotations. Half a line of space on both sides keeps the text after it on the grid.
-#let quotation(body) = block(above: gap + step / 2, below: gap + step / 2, inset: (x: calc.max(s.indent, s.size) * 1pt), width: 100%, body)
+// Letters, poems, lists and such. Half a line of space on both sides keeps the text after them on the grid. If one runs
+// over the end of a page, each page only has one of the two, and pages.ts makes up for the other.
+#let apart(id, inset: 0pt, body) = {
+  let space(edge) = gap + step / 2 + tune.at(id + edge, default: (:)).at("gap", default: 0) * 1pt
+  block(above: space(" above"), below: space(" below"), inset: inset, width: 100%, { mark("edge", id + " above"); body; mark("edge", id + " below") })
+}
+#let quotation(id, body) = apart(id, inset: (x: calc.max(s.indent, s.size) * 1pt), body)
 #let aligned(side, body) = { set par(justify: false, first-line-indent: 0pt); set align(side); body }
-#let verse(rows) = block(above: gap + step / 2, below: gap + step / 2, inset: (left: s.indent * 1pt), {
+#let verse(id, rows) = apart(id, inset: (left: s.indent * 1pt), {
   set par(justify: false, hanging-indent: 1.5em, first-line-indent: 0pt, spacing: leading)
   for row in rows { par(row) }
 })
-#let listing(body) = block(above: gap + step / 2, below: gap + step / 2, { set par(justify: false); set list(spacing: leading, indent: 0.5em); set enum(spacing: leading, indent: 0.5em); body })
-#let code(body) = block(above: gap + step / 2, below: gap + step / 2, inset: (left: s.indent * 1pt), { set par(justify: false); set text(0.9em, hyphenate: false); body })
+#let listing(id, body) = apart(id, { set par(justify: false); set list(spacing: leading, indent: 0.5em); set enum(spacing: leading, indent: 0.5em); body })
+#let code(id, body) = apart(id, inset: (left: s.indent * 1pt), { set par(justify: false); set text(0.9em, hyphenate: false); body })
 
 #let tabular(columns, heads, aligns, cells, caption) = {
   let body = {
@@ -381,7 +386,7 @@ export const TEMPLATE = String.raw`
 #let book(body) = {
   set document(title: s.title, author: s.author, description: s.description, date: datetime(year: s.date.at(0), month: s.date.at(1), day: s.date.at(2)))
   set page(
-    width: page-width, height: page-height, numbering: "i",
+    width: page-width, height: page-height,
     margin: (inside: s.inside * 1pt, outside: s.outside * 1pt, top: s.top * 1pt, bottom: s.bottom * 1pt),
     // These are the spaces between the text and the edge of the header, rather than between the lines they're on
     header: running("header"), header-ascent: s.header-distance * 1pt - 0.8 * size - 0.2 * s.running-size * 1pt,
@@ -396,7 +401,10 @@ export const TEMPLATE = String.raw`
     justification-limits: (spacing: (min: 75%, max: 150%), tracking: (min: -0.01em, max: 0.015em)))
   set par.line(numbering: _ => mark("line", none))
   set footnote.entry(gap: 0.3em, separator: line(length: 20%, stroke: 0.4pt))
-  show footnote.entry: it => mark("note", none) + it
+  show footnote.entry: it => mark("note", none) + if s.print { h(it.indent) + super(numbering(it.note.numbering, ..counter(footnote).at(it.note.location()))) + h(0.05em, weak: true) + it.note.body } else { it }
+  // On paper a link is only its words. The number of a footnote is a link too.
+  show footnote: it => if s.print { h(0pt, weak: true) + super(counter(footnote).display(it.numbering)) } else { it }
+  show link: it => if s.print { it.body } else { it }
   show raw: set text(font: s.font, size: 1.15em) // Typst makes it 0.8em
   body
   [#metadata(pages)<pages>]

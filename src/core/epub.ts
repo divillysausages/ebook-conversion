@@ -129,6 +129,8 @@ nav ol ol { padding-left: 1.5em; }
 nav li { margin: 0.4em 0; }
 nav a { text-decoration: none; }
 .titlepage { text-align: center; margin-top: 20%; }
+.titlepage h1 { text-align: center; margin: 0; }
+.titlepage .subtitle { font-size: 1.1em; font-weight: normal; font-variant: normal; text-transform: none; letter-spacing: 0; margin-top: 0.8em; }
 .titlepage p { text-indent: 0; margin: 1em 0; }
 .titlepage .author { font-size: 1.3em; margin: 2em 0; }
 .titlepage .publisher, .titlepage .date { font-size: 0.9em; }

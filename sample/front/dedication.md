@@ -1,1 +1,3 @@
-For anyone who has kept a light on.
+To my old teacher\
+Joseph Bell, M.D., &c.,\
+of 2, Melville Crescent, Edinburgh

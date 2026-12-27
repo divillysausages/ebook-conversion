@@ -24,8 +24,8 @@ export const settingsPage = () => `# Settings
 These go in a file called \`book.yaml\`, in the folder with your chapters. They're all optional. The web page can write the file for you, and so can \`ebook-conversion my-novel --init\`.
 
 \`\`\`yaml
-title: The Lamp at Gull Rock
-author: Ada Merrow
+title: The Adventures of Sherlock Holmes
+author: Arthur Conan Doyle
 language: en-GB
 look: classic
 page-size: A5
@@ -34,9 +34,9 @@ page-size: A5
 # With it, only the files in the list are in the book.
 chapters:
   - dedication.md
-  - the-lamp.md
-  - file: the-boat.md
-    title: The Boat
+  - a-scandal-in-bohemia.md
+  - file: the-red-headed-league.md
+    title: The Red-Headed League
     kind: unnumbered
     contents: false
 

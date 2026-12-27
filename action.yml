@@ -1,5 +1,5 @@
 name: Markdown or Word to EPUB and PDF
-description: Turns a folder of chapters into an EPUB and a PDF, and attaches them to a release
+description: Turns a folder of chapters into an EPUB and PDFs, and attaches them to a release
 branding:
   icon: book-open
   color: purple
@@ -10,10 +10,13 @@ inputs:
     required: true
   tag:
     description: The tag of the release to attach the book to, which is made if it isn't there. Without it, every run makes a new release, named after the folder and the date.
+  print:
+    description: Set this to true to make a PDF for print as well, without the cover and the links
+    default: 'false'
 
 outputs:
   files:
-    description: The folder with the finished EPUB and PDF
+    description: The folder with the finished EPUB and PDFs
     value: ${{ steps.book.outputs.files }}
 
 runs:
@@ -32,11 +35,12 @@ runs:
       shell: bash
       env:
         FOLDER: ${{ inputs.folder }}
+        PRINT: ${{ inputs.print }}
       run: |
         files=$(mktemp -d "$RUNNER_TEMP/book-XXXX")
         # The time of the commit, so that the same commit always gives exactly the same book
         export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-        node "$GITHUB_ACTION_PATH/src/cli/cli.ts" "$FOLDER" --out "$files"
+        node "$GITHUB_ACTION_PATH/src/cli/cli.ts" "$FOLDER" --out "$files" --epub --pdf $([ "$PRINT" = true ] && echo --print)
         echo "files=$files" >> "$GITHUB_OUTPUT"
 
     - name: Attach it to a release

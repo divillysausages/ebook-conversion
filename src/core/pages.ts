@@ -129,13 +129,16 @@ export function createPages(shape: PageShape, bottoms: string) {
         // Two lines of a paragraph have to stay together on both pages
         const shorter = candidates(near.filter(paragraph => paragraph.start === paragraph.end || paragraph.rows > 4), 'shorter')
         const longer = candidates(near, 'longer')
-        waiting = true
-        if (!shorter || !longer) continue
+        if (!shorter || !longer) {
+          waiting = true
+          continue
+        }
         const toLose = Math.max(1, left - Math.round(missing(end - 1)))
         const toGain = FEWEST_LINES - left
         const chosen = shorter.length >= toLose ? shorter.slice(0, toLose) : longer.length >= toGain ? longer.slice(0, toGain) : []
         for (const { id, tracking } of chosen) tuning.set(id, { tracking })
         attempts.set(id, chosen.map(({ id }) => id))
+        waiting ||= chosen.length > 0
       }
       return waiting
     }
@@ -151,12 +154,18 @@ export function createPages(shape: PageShape, bottoms: string) {
         .filter(page => missing(page) > 0.2 && !special.has(page))
       // A paragraph that ends on the page can take another line without any effect on the other pages
       const endings = (page: number) => paragraphs.filter(({ end }) => end === page)
-      const plain = short.filter(page => missing(page) >= 2.1 || !sections.some(({ start }) => start === page))
+      const plain = short.filter(page => !edgesFor(page, missing(page)).length && (missing(page) >= 2.1 || !sections.some(({ start }) => start === page)))
       if (plain.map(page => candidates(endings(page), 'longer')).includes(undefined)) return
 
       for (const page of short) {
         const onPage = items.get(page)!
         let left = missing(page)
+        const fillEdges = () => {
+          const edges = edgesFor(page, left)
+          for (const id of edges) change(page, id, { gap: left * shape.step / edges.length })
+          return edges.length > 0
+        }
+        if (fillEdges()) continue
         const opening = sections.find(({ start }) => start === page)
         if (opening && left < 2.1) {
           change(page, String(opening.id), { gap: left * shape.step })
@@ -170,7 +179,7 @@ export function createPages(shape: PageShape, bottoms: string) {
         const longer = candidates(endings(page), 'longer')!.slice(0, Math.floor(left + 0.05))
         for (const { id, tracking } of longer) change(page, id, { tracking })
         left -= longer.length
-        if (bottoms !== 'flush' || left < 0.05) continue
+        if (left < 0.05 || fillEdges() || bottoms !== 'flush') continue
         // Otherwise it takes a hair more space between the lines, and three times that between paragraphs
         const complete = paragraphs.filter(({ start, end }) => start === page && end === page)
         const beginnings = paragraphs.filter(({ start, id }) => start === page && !(onPage[0]!.kind === 'line' && id === complete[0]?.id && !paragraphs.some(({ start, end }) => start < page && end === page)))
@@ -186,8 +195,18 @@ export function createPages(shape: PageShape, bottoms: string) {
       expected = new Map(landmarks().map(({ kind, data, page }) => [`${kind} ${data}`, page]))
     }
 
+    /**
+     * Where quotations, poems and lists begin and end, if a little more space there can fill the page. Not at the top or
+     * the bottom of the page, where there's no space to add to.
+     */
+    function edgesFor(page: number, left: number): string[] {
+      const onPage = items.get(page)!
+      const edges = ofKind('edge').filter(edge => edge.page === page && edge.y > onPage[0]!.y + 1 && edge.y < onPage.at(-1)!.y)
+      return left / edges.length < 1.1 ? edges.map(({ data }) => data as string) : []
+    }
+
     function landmarks() {
-      return ofKind('from', 'to', 'break', 'blank', 'picture', 'section').filter(({ data }) => data !== 'drop-cap')
+      return ofKind('from', 'to', 'edge', 'break', 'blank', 'picture', 'section').filter(({ data }) => data !== 'drop-cap')
     }
 
     /** Levelling a page must not push anything to another page. If it did, that page goes back to how it was. */

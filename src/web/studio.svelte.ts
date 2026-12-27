@@ -314,7 +314,7 @@ class Studio {
         Object.assign(this.open, { title: overview.settings.title, author: overview.settings.author })
         this.#save()
         if (!this.pdf) this.busy = 'Laying out the pages'
-        const { pdf, start, skipped, notes } = await this.#client.pdf(Date.now())
+        const { pdf, start, skipped, notes } = await this.#client.pdf(Date.now(), false)
         if (this.#id !== id) continue
         this.pdf = { bytes: pdf as Uint8Array<ArrayBuffer>, start }
         this.skipped = [...overview.skipped, ...skipped]
@@ -339,7 +339,7 @@ class Studio {
     this.changed(0)
   }
 
-  async save(kind: 'pdf' | 'epub' | 'yaml') {
+  async save(kind: 'epub' | 'pdf' | 'print' | 'yaml') {
     try {
       if (kind === 'yaml') {
         const text = writeBookFile($state.snapshot(this.open!.book))
@@ -354,7 +354,13 @@ class Studio {
       }
       clearTimeout(this.#timer)
       await this.make()
-      if (this.current && this.pdf) offer(new Blob([this.pdf.bytes], { type: 'application/pdf' }), `${name}.pdf`)
+      if (!this.current || !this.pdf) return
+      if (kind === 'pdf') return offer(new Blob([this.pdf.bytes], { type: 'application/pdf' }), `${name}.pdf`)
+      this.busy = 'Making the PDF for print'
+      const { pdf, pages, bleed } = await this.#client.pdf(Date.now(), true)
+      offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (print).pdf`)
+      const note = `The PDF for print has ${pages} pages, ${bleed ? 'with' : 'without'} bleed. The cover isn't in it, as printers want that as a separate file.`
+      this.notes = [...this.notes.filter(other => other !== note), note]
     } catch (error) {
       await this.#fail(error as Error)
     } finally {

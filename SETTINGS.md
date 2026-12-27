@@ -3,8 +3,8 @@
 These go in a file called `book.yaml`, in the folder with your chapters. They're all optional. The web page can write the file for you, and so can `ebook-conversion my-novel --init`.
 
 ```yaml
-title: The Lamp at Gull Rock
-author: Ada Merrow
+title: The Adventures of Sherlock Holmes
+author: Arthur Conan Doyle
 language: en-GB
 look: classic
 page-size: A5
@@ -13,9 +13,9 @@ page-size: A5
 # With it, only the files in the list are in the book.
 chapters:
   - dedication.md
-  - the-lamp.md
-  - file: the-boat.md
-    title: The Boat
+  - a-scandal-in-bohemia.md
+  - file: the-red-headed-league.md
+    title: The Red-Headed League
     kind: unnumbered
     contents: false
 
@@ -100,8 +100,7 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `margin-outside` | Outside margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 | `margin-top` | Top margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 | `margin-bottom` | Bottom margin. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
-| `bleed` | Bleed. Extra paper around the page for images that run to the edge. Printers usually ask for 0.125in, or 3mm. | A length, such as `0.5in`, `12mm` or `1.5em` | `0in` |
-| `cover-in-pdf` | Put the cover in the PDF. Turn it off for print: printers want the cover as a separate file. | `true` or `false` | `true` |
+| `bleed` | Bleed. Extra paper around the pages of the PDF for print, for images that run to the edge. "auto" adds 0.125in if there are any. | A length, such as `0.5in`, `12mm` or `1.5em` | `auto` |
 
 ## Text
 

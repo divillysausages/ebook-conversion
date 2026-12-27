@@ -13,7 +13,7 @@
 
 <main>
   <h1>Turn your manuscript into a book</h1>
-  <p class="intro">Drop in a folder of chapters or a Word document. You get an e-book and a PDF ready for the printer, typeset like a real novel.</p>
+  <p class="intro">Drop in a folder of Markdown files or a Word document. You get an EPUB and a PDF, ready to download or to print, typeset like a real novel.</p>
 
   {#if !supported}
     <p class="problem" role="alert">This browser can't run the converter. It needs Chrome or Edge 137, Firefox 131, or Safari 18.4 (iOS 18.4 on an iPhone or iPad), or anything newer.</p>
@@ -34,7 +34,7 @@
   {#if studio.error}<p class="problem" role="alert">{studio.error}</p>{/if}
   {#each studio.notices as { text } (text)}<p class="problem" role="alert">{text}</p>{/each}
 
-  <p class="sample">Just looking? <button class="plain" onclick={() => studio.receive(sample())}>Try it with a short story</button></p>
+  <p class="sample">Just looking? <button class="plain" onclick={() => studio.receive(sample())}>Try it with a Sherlock Holmes story</button></p>
 
   {#if books.length}
     <section>
@@ -57,7 +57,7 @@
     <ol>
       <li><strong>Add your chapters.</strong> Use a file for each one, or put the whole book in one Word document. Files go in the order of their names, with 2 before 10, and you can move them around. A .zip works too, which is handy on a phone.</li>
       <li><strong>Choose how it looks.</strong> It starts with a design that works. Change the page size, the font, the chapter openings, headers and page numbers, and see the real pages as you go.</li>
-      <li><strong>Download it.</strong> You get an EPUB for e-readers and bookshops, and a PDF for print. Your settings are remembered for next time.</li>
+      <li><strong>Download it.</strong> You get an EPUB for e-readers and bookshops, a PDF to read on a screen, and a PDF for print. Your settings are remembered for next time.</li>
     </ol>
   </section>
 
