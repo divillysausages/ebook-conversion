@@ -67,16 +67,25 @@ async function pixelsOf({ bytes, pixels }: Drawing): Promise<{ width: number, he
 }
 const near = (color: number[], wanted: number[], name: string) => assert.ok(color.every((value, i) => Math.abs(value - wanted[i]!) < 12), `${name}: ${color.join()} should be ${wanted.join()}`)
 
+/** How large the images in a chapter are in the PDF for print, in points, and what the author is told about them. */
+async function print(text: string, files: Record<string, Uint8Array>): Promise<{ sizes: number[][], notes: string[] }> {
+  const converter = createConverter(host)
+  const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8(`# One\n\n${text}`), ...files })), name: 'Book' }, { settings: {} })
+  const { pdf, notes } = await converter.pdf(book, new Date('2026-01-02'), true)
+  const { pages } = await readPdf(pdf)
+  return { sizes: pages.flatMap(({ images }) => images).map(({ left, bottom, right, top }) => [right - left, top - bottom].map(Math.round)), notes }
+}
+
 suite('Images in a PDF', () => {
+  test('have the width that\'s in the text, in pixels if it has no unit', async () => {
+    const widths = { '200': 150, '200px': 150, '2in': 144, '2inch': 144, '50%': 126, '1.2.3in': 192, '1.2.3': 192 } // The last two make no sense
+    const text = [...Object.keys(widths).map(width => `![](a.png){width=${width}}`), '<img src="a.png" width="200">'].join('\n\n')
+    const { sizes } = await print(text, { 'a.png': drawPng(400, 40, flag(40)) })
+    assert.deepEqual(sizes.map(([width]) => width), [...Object.values(widths), 150])
+  })
+
   test('are printed at the size that\'s set in their file, but with at least 150 dots per inch', async () => {
     const draw = (width: number, dpi?: number) => drawPng(width, width / 2, flag(width / 2), dpi ? resolution(dpi) : {})
-    const converter = createConverter(host)
-    const print = async (text: string, files: Record<string, Uint8Array>) => {
-      const book = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8(`# One\n\n${text}`), ...files })), name: 'Book' }, { settings: {} })
-      const { pdf, notes } = await converter.pdf(book, new Date('2026-01-02'), true)
-      const { pages } = await readPdf(pdf)
-      return { sizes: pages.flatMap(({ images }) => images).map(({ left, bottom, right, top }) => [right - left, top - bottom].map(Math.round)), notes }
-    }
     const files = { 'plain.png': draw(300), '96.png': draw(300, 96), '200.png': draw(300, 200), '300.png': draw(300, 300), 'wide.png': draw(600), 'tiny.png': draw(20, 300) }
     assert.deepEqual(await print(`${Object.keys(files).slice(0, -1).map(name => `![](${name})`).join('\n\n')}\n\nText ![](tiny.png)`, files), {
       sizes: [[144, 72], [144, 72], [108, 54], [72, 36], [252, 126], [5, 2]],

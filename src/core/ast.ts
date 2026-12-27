@@ -129,7 +129,7 @@ function image(pairs: [string, string][]): Node | undefined {
   const get = (name: string) => pairs.find(([key]) => key === name)?.[1]
   const source = get('src')
   if (!source) return undefined
-  const sizes = pairs.filter(([key, value]) => (key === 'width' || key === 'height') && value).map(([key, value]): [string, string] => [key, /^\d+$/.test(value) ? `${value}px` : value])
+  const sizes = pairs.filter(([key, value]) => (key === 'width' || key === 'height') && value)
   return { t: 'Image', c: [attributes('', (get('class') ?? '').split(/\s+/).filter(Boolean), sizes), get('alt') ? [text(get('alt')!)] : [], [source, get('title') ?? '']] }
 }
 

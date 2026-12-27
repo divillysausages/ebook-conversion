@@ -138,8 +138,9 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
       plates.set(id, [id, `/images/${name}`, words || null])
       return `${placement === 'full page' ? 'full-page' : 'double-page'}${before ? '-before' : ''}(${string(id)}, ${path}, ${typst(words || null)})`
     }
-    const size = pairs.find(([key]) => key === 'width')?.[1] ?? ''
-    const [, amount, unit] = /^([\d.]+)(px|in|cm|mm|pt|%)$/.exec(size) ?? []
+    // As Pandoc has it for the EPUB: with "in" or "inch", and in pixels if there's no unit
+    const size = pairs.find(([key]) => key === 'width')?.[1].replace(/inch$/, 'in') ?? ''
+    const [, amount, unit = 'px'] = /^(\d*\.?\d+)(px|in|cm|mm|pt|%)?$/.exec(size) ?? []
     const caption = captionOf(node, settings)
     const width = !amount ? 'auto' : unit === 'px' ? `${Number(amount) * 0.75}pt` : size
     return `picture(${string(`i${next()}`)}, ${path}, width: ${width}, alt: ${typst(words || null)}${caption.length ? `, caption: ${inlines(caption)}` : ''})`
