@@ -1,0 +1,206 @@
+// What a typesetter does by hand once the text is on the pages. Typst reports where each line ended up, and this
+// decides on changes too small to notice that make the pages come out right in the next layout.
+import type { Mark } from './typst.ts'
+
+/**
+ * Extra space above a paragraph, under a title or around a break, and between lines (both in points) or letters (in em).
+ * Images can get a height, in lines.
+ */
+export interface Tuning { gap?: number, leading?: number, tracking?: number, visible?: boolean, rows?: number }
+
+export interface PageShape { size: number, step: number, lines: number, lastBaseline: number, textWidth: number, inside: number, outside: number }
+
+/** Letter spacing to try, in em, for one line more or one line less. Readers start to notice at around 0.02. */
+const TRACKING = { longer: [0.005, 0.01, 0.015], shorter: [-0.005, -0.01] }
+type Change = keyof typeof TRACKING
+
+/** A chapter shouldn't end with fewer lines than this on a page of its own. */
+const FEWEST_LINES = 4
+
+/** An image may shrink this much to stay on its page. */
+const SMALLEST_IMAGE = 0.6
+
+/** Extra space between lines stays under this share of a line. */
+const MOST_LEADING = 0.09
+
+interface Paragraph { id: number, start: number, end: number, rows: number, fill: number }
+
+export function createPages(shape: PageShape, bottoms: string) {
+  const tuning = new Map<string, Tuning>()
+  /** Paragraphs that Typst should try with these letter spacings, and the lines that takes. */
+  const probes = new Map<string, number[]>()
+  const results = new Map<string, number[]>()
+  /** Images that go to the top of the next page, with the text flowing on before them. */
+  const floating = new Set<string>()
+  /** Double-page images that wait for another paragraph, so that they start on a left-hand page. */
+  const moved = new Map<string, number>()
+  const attempts = new Map<unknown, string[]>()
+  /** Once the pages are level: where everything should be, and which changes belong to which page. */
+  let expected: Map<string, number> | undefined
+  const levelled = new Map<number, string[]>()
+
+  /** Looks at the last layout and decides what to change in the next one. Call it until nothing changes. */
+  function review(marks: Mark[]) {
+    const ofKind = (...kinds: string[]) => marks.filter(({ kind }) => kinds.includes(kind))
+    for (const { data } of ofKind('probe')) {
+      const [id, rows] = data as [string, number[]]
+      results.set(id, rows)
+    }
+    // Everything that takes up room on a page, from top to bottom
+    const items = Map.groupBy(ofKind('line', 'break', 'blank', 'picture').map(({ kind, data, page, y }) =>
+      ({ kind, id: data, page, y: kind === 'line' ? y : y - 0.2 * shape.size })).sort((a, b) => a.page - b.page || a.y - b.y), ({ page }) => page)
+    const missing = (page: number) => (shape.lastBaseline - (items.get(page)?.at(-1)?.y ?? shape.lastBaseline)) / shape.step
+    const rowsOn = (page: number) => [...new Set(items.get(page)?.filter(({ kind }) => kind === 'line').map(({ y }) => Math.round(y * 10) / 10))]
+
+    const ends = new Map(ofKind('to').map(mark => [mark.data, mark]))
+    const paragraphs = ofKind('from').filter(({ data }) => typeof data === 'number').map((from): Paragraph => {
+      const to = ends.get(from.data)!
+      let rows = 0
+      for (let page = from.page; page <= to.page; page++) rows += rowsOn(page).filter(y => (page > from.page || y > from.y - 1) && (page < to.page || y < to.y + 1)).length
+      return { id: from.data as number, start: from.page, end: to.page, rows, fill: (to.x - (to.page % 2 ? shape.inside : shape.outside)) / shape.textWidth }
+    })
+    const starts = ofKind('section')
+    const sections = starts.map(({ data, page }, i) => {
+      const next = starts[i + 1]?.page ?? Infinity
+      return { id: data, start: page, end: Math.max(page, ...[...items.keys()].filter(other => other < next)) }
+    })
+
+    if (expected) return checkLevel()
+    if (moveImages() || fixLastPages()) return
+    levelPages()
+
+    /**
+     * Paragraphs that can take one line more or one line less, best first. Undefined if Typst has to try some first.
+     * Where the last line ends tells which ones aren't worth trying.
+     */
+    function candidates(paragraphs: Paragraph[], change: Change): { id: string, tracking: number }[] | undefined {
+      const likely = paragraphs.filter(({ id, rows, fill }) => rows && !tuning.has(String(id)) && (change === 'longer' ? 1 - fill : fill) / rows < 0.06 && (change === 'longer' || rows > 1))
+      const found: { id: string, tracking: number }[] = []
+      let unknown = false
+      for (const { id, rows } of likely) {
+        const key = `${id} ${change}`
+        const tried = results.get(key)
+        if (!tried) {
+          probes.set(key, TRACKING[change])
+          unknown = true
+        } else {
+          const at = tried.indexOf(rows + (change === 'longer' ? 1 : -1))
+          if (at >= 0) found.push({ id: String(id), tracking: TRACKING[change][at]! })
+        }
+      }
+      return unknown ? undefined : found.sort((a, b) => Math.abs(a.tracking) - Math.abs(b.tracking))
+    }
+
+    /** Images that don't fit on their page leave a hole. The text after them can fill it. */
+    function moveImages(): boolean {
+      const before = floating.size + moved.size + tuning.size
+      for (const { start, end } of sections) {
+        for (let page = start + 1; page <= end; page++) {
+          const first = items.get(page)?.[0]
+          if (first?.kind !== 'picture' || missing(page - 1) <= 2 || tuning.has(first.id as string)) continue
+          const wanted = shape.lines - (shape.lastBaseline - first.y) / shape.step
+          const room = Math.floor(missing(page - 1) + 0.05) - 1
+          if (room >= wanted * SMALLEST_IMAGE) tuning.set(first.id as string, { rows: room })
+          else floating.add(first.id as string)
+        }
+      }
+      for (const [id, [left, right]] of Map.groupBy(ofKind('plate'), ({ data }) => data as string)) {
+        if (!right || left!.page % 2 === 0 || moved.has(id)) continue
+        const next = paragraphs.find(({ start }) => start > right.page)
+        if (next && sections.some(({ start, end }) => left!.page > start && next.start <= end)) moved.set(id, next.id)
+      }
+      return floating.size + moved.size + tuning.size > before
+    }
+
+    /** If a chapter ends with a line or two on a page of its own, draws it in to save the page, or lets it out. */
+    function fixLastPages(): boolean {
+      let waiting = false
+      for (const { id, start, end } of sections) {
+        const left = rowsOn(end).length
+        const stub = end > start && left > 0 && left < FEWEST_LINES && items.get(end)!.every(({ kind }) => kind === 'line')
+        const before = attempts.get(id)
+        if (!stub) continue
+        if (before) {
+          // That didn't work, so it goes back to how it was
+          for (const changed of before) waiting = tuning.delete(changed) || waiting
+          continue
+        }
+        const near = paragraphs.filter(paragraph => paragraph.start >= start && paragraph.end === end - 1)
+        // Two lines of a paragraph have to stay together on both pages
+        const shorter = candidates(near.filter(paragraph => paragraph.start === paragraph.end || paragraph.rows > 4), 'shorter')
+        const longer = candidates(near, 'longer')
+        waiting = true
+        if (!shorter || !longer) continue
+        const toLose = Math.max(1, left - Math.round(missing(end - 1)))
+        const toGain = FEWEST_LINES - left
+        const chosen = shorter.length >= toLose ? shorter.slice(0, toLose) : longer.length >= toGain ? longer.slice(0, toGain) : []
+        for (const { id, tracking } of chosen) tuning.set(id, { tracking })
+        attempts.set(id, chosen.map(({ id }) => id))
+      }
+      return waiting
+    }
+
+    /** Pages end up short when the next lines have to stay together. This gives each its full height again. */
+    function levelPages() {
+      const change = (page: number, id: string, more: Tuning) => {
+        tuning.set(id, { ...tuning.get(id), ...more })
+        levelled.set(page, [...levelled.get(page) ?? [], id])
+      }
+      const special = new Set(ofKind('note', 'stop').map(({ page }) => page))
+      const short = bottoms === 'ragged' ? [] : sections.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, i) => start + i))
+        .filter(page => missing(page) > 0.2 && !special.has(page))
+      // A paragraph that ends on the page can take another line without any effect on the other pages
+      const endings = (page: number) => paragraphs.filter(({ end }) => end === page)
+      const plain = short.filter(page => missing(page) >= 2.1 || !sections.some(({ start }) => start === page))
+      if (plain.map(page => candidates(endings(page), 'longer')).includes(undefined)) return
+
+      for (const page of short) {
+        const onPage = items.get(page)!
+        let left = missing(page)
+        const opening = sections.find(({ start }) => start === page)
+        if (opening && left < 2.1) {
+          change(page, String(opening.id), { gap: left * shape.step })
+          continue
+        }
+        const breaks = onPage.filter(({ kind }, i) => (kind === 'break' || kind === 'blank') && i > 0 && i < onPage.length - 1)
+        if (breaks.length && left < 2.1) {
+          change(page, String(breaks[0]!.id), { gap: left * shape.step })
+          continue
+        }
+        const longer = candidates(endings(page), 'longer')!.slice(0, Math.floor(left + 0.05))
+        for (const { id, tracking } of longer) change(page, id, { tracking })
+        left -= longer.length
+        if (bottoms !== 'flush' || left < 0.05) continue
+        // Otherwise it takes a hair more space between the lines, and three times that between paragraphs
+        const complete = paragraphs.filter(({ start, end }) => start === page && end === page)
+        const beginnings = paragraphs.filter(({ start, id }) => start === page && !(onPage[0]!.kind === 'line' && id === complete[0]?.id && !paragraphs.some(({ start, end }) => start < page && end === page)))
+        const share = left * shape.step / (complete.reduce((sum, { id, rows }) => sum + rows - (longer.some(other => other.id === String(id)) ? 0 : 1), 0) + 3 * beginnings.length)
+        if (share > MOST_LEADING * shape.step) continue
+        for (const { id } of beginnings) change(page, String(id), { gap: 3 * share })
+        for (const { id } of complete) change(page, String(id), { leading: share })
+      }
+      // Blank space at the top or bottom of a page doesn't look like a break between scenes
+      for (const onPage of items.values()) {
+        for (const { kind, id } of [onPage[0]!, onPage.at(-1)!]) if (kind === 'blank') tuning.set(String(id), { ...tuning.get(String(id)), visible: true })
+      }
+      expected = new Map(landmarks().map(({ kind, data, page }) => [`${kind} ${data}`, page]))
+    }
+
+    function landmarks() {
+      return ofKind('from', 'to', 'break', 'blank', 'picture', 'section').filter(({ data }) => data !== 'drop-cap')
+    }
+
+    /** Levelling a page must not push anything to another page. If it did, that page goes back to how it was. */
+    function checkLevel() {
+      const wrong = landmarks().map(({ kind, data, page }) => Math.min(page, expected!.get(`${kind} ${data}`)!) - (expected!.get(`${kind} ${data}`) === page ? Infinity : 0)).filter(Number.isFinite)
+      if (!wrong.length) return
+      const from = Math.min(...wrong)
+      const page = [...levelled.keys()].filter(page => page <= from).sort((a, b) => b - a)[0]
+      if (page === undefined) return
+      for (const id of levelled.get(page)!) tuning.delete(id)
+      levelled.delete(page)
+    }
+  }
+
+  return { tuning, probes, floating, moved, review }
+}

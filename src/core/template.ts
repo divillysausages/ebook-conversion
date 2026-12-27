@@ -1,0 +1,403 @@
+import { FALLBACK } from './fonts.ts'
+
+/**
+ * The design of the PDF, in Typst (https://typst.app/docs). pdf.ts writes the other two files: /data.typ holds the
+ * settings, the page headers and the fine-tuning, and /main.typ is the book itself, as calls to the functions here.
+ *
+ * Everything sits on a grid of lines: any block takes up a whole number of them, so that the text on both sides of a
+ * page, and on facing pages, lines up.
+ */
+export const TEMPLATE = String.raw`
+#import "/data.typ": s, pages, tune, probes, floating, moved, after
+
+#let size = s.size * 1pt
+#let step = s.step * 1pt // from one line to the next
+#let leading = step - size
+#let gap = leading + s.paragraph-gap * step
+#let text-width = s.text-width * 1pt
+#let page-width = s.page-width * 1pt
+#let page-height = s.page-height * 1pt
+#let lines(count) = count * step - leading
+#let whole-lines(height) = lines(calc.ceil((height + leading) / step - 0.02))
+
+// pdf.ts reads these back, to see where everything ended up.
+#let mark(kind, data) = [#metadata((kind, data))<mark>]
+#let mark-end(kind, data) = place(bottom, mark(kind, data)) // of a block with a fixed height
+
+#let small-caps(body, real: s.small-caps) = if real { smallcaps(body) } else {
+  show regex("\p{Ll}+"): it => text(0.78em, tracking: 0.03em, upper(it))
+  body
+}
+
+#let styled(style, body, real: s.small-caps) = {
+  if style == "bold" { text(weight: "bold", body) }
+  else if style == "italic" { emph(body) }
+  else if style == "small-caps" { small-caps(body, real: real) }
+  else if style == "capitals" { text(tracking: 0.08em, upper(body)) }
+  else { body }
+}
+
+// --- Headers and footers ---
+
+// The words come from the document rather than from a variable. A variable would be part of the style of every
+// paragraph, and Typst would have to lay out the whole book again each time one changes.
+#let running(edge) = context {
+  let here = here().page()
+  let pages = query(<pages>)
+  let page = if pages.len() > 0 { pages.first().value.at(here - 1, default: none) }
+  if page != none {
+    let (outside, inside) = if calc.odd(here) { (right, left) } else { (left, right) }
+    let number = if page.number != none and s.number-edge == edge { text(number-type: s.number-type, page.number) }
+    let words = page.at(edge)
+    let side = (center: center, outside: outside, inside: inside).at(if edge == "header" { s.header-align } else { "center" })
+    let number-side = if s.number-side == "center" { center } else { outside }
+    let dressed(body) = text(size: s.running-size * 1pt, hyphenate: false, body)
+    if number != none { number = dressed(number) }
+    if words != none {
+      let body = dressed(styled(s.header-style, words))
+      // A long title is set smaller, to stay on one line
+      let room = text-width - if number != none { 6 * size } else { 0pt }
+      let wide = measure(body).width
+      if wide > room { body = { set text(size: s.running-size * room / wide * 1pt); styled(s.header-style, words) } }
+      if side == number-side and number != none { body = if side == right { body + h(1.5em) + number } else { number + h(1.5em) + body }; number = none }
+      place(side + horizon, body)
+    }
+    if number != none { place(number-side + horizon, number) }
+  }
+}
+
+// --- Images ---
+
+// Fills the space, unless that would cut off more than a sliver of the image.
+#let filling(path, width, height, alt) = context {
+  let natural = measure(image(path))
+  let ratio = (natural.width / natural.height) / (width / height)
+  image(path, width: width, height: height, alt: alt, fit: if calc.min(ratio, 1 / ratio) >= 0.92 { "cover" } else { "contain" })
+}
+
+// Inside the text area, but over the whole page.
+#let whole-page(body) = context {
+  let side = if calc.odd(here().page()) { s.inside } else { s.outside }
+  place(top + left, dx: -side * 1pt, dy: -s.top * 1pt, block(width: page-width, height: page-height, body))
+}
+
+#let half(path, side, alt) = block(width: page-width, height: page-height, clip: true,
+  place(top + left, dx: if side == right { -page-width } else { 0pt }, filling(path, 2 * page-width, page-height, alt)))
+
+// The text carries on underneath, and the image takes the next page.
+#let plate(id, body) = place(top, float: true, clearance: 0pt, block(width: 100%, height: 100%, { mark("plate", id); whole-page(body) }))
+#let full-page(id, path, alt) = plate(id, filling(path, page-width, page-height, alt))
+#let double-page(id, path, alt, now: false) = if now or not moved.contains(id) { plate(id, half(path, left, alt)); plate(id, half(path, right, none)) }
+
+// Full pages of their own, before a chapter.
+#let own-page(id, body) = page(margin: 0pt, header: none, footer: none, { mark("plate", id); body })
+#let full-page-before(id, path, alt) = own-page(id, filling(path, page-width, page-height, alt))
+#let double-page-before(id, path, alt) = { own-page(id, half(path, left, alt)); own-page(id, half(path, right, none)) }
+
+#let cover(path, alt) = context {
+  let natural = measure(image(path))
+  let ratio = (natural.width / natural.height) / (page-width / page-height)
+  // A cover with another shape gets a page of that shape, rather than white bands or a piece cut off
+  let height = if calc.min(ratio, 1 / ratio) >= 0.96 { page-height } else { page-width * (natural.height / natural.width) }
+  page(width: page-width, height: height, margin: 0pt, header: none, footer: none, { mark("plate", "cover"); image(path, width: 100%, height: 100%, fit: "cover", alt: alt) })
+}
+
+#let picture(id, path, width: auto, alt: none, caption: none) = context {
+  let natural = measure(image(path))
+  // Without a size of its own, an image prints at 150 dots per inch
+  let wanted = if width == auto { calc.min(text-width, natural.width * 72 / 150) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
+  let label = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
+  let room = lines(tune.at(id, default: (:)).at("rows", default: s.lines * 2 / 3)) - measure(label, width: text-width).height
+  let wanted = calc.min(wanted, room * (natural.width / natural.height))
+  let body = align(center, { image(path, width: wanted, alt: alt); label })
+  let body = block(width: 100%, height: whole-lines(measure(body, width: text-width).height), breakable: false, align(horizon, body) + mark-end("picture", id))
+  if floating.contains(id) { place(top, float: true, clearance: leading + step, body) }
+  else { block(above: leading + step, below: leading + step, body) }
+}
+
+#let inline-picture(path, alt) = context {
+  let natural = measure(image(path))
+  box(baseline: 0.2em, image(path, height: calc.min(1em.to-absolute(), natural.height), alt: alt))
+}
+
+// --- Openings ---
+
+// Shrinks a title until its longest word fits, and breaks it into lines of about the same length.
+#let fit-title(body, words, width) = context {
+  let dressed(size, body) = {
+    set par(justify: false, leading: 0.3em, first-line-indent: 0pt)
+    text(size: size * 1em, hyphenate: false, styled(s.title-style, body, real: s.title-small-caps))
+  }
+  let widest = calc.max(1pt, ..words.map(word => measure(dressed(1, word)).width))
+  let fitting = calc.min(1, width / widest)
+  // A title of more than three lines looks better a little smaller
+  let short(scale) = measure(width: width, dressed(scale, body)).height < 4 * scale * 1em.to-absolute()
+  let scale = (1, 0.9, 0.8, 0.7).map(part => part * fitting).find(short)
+  if scale == none { scale = 0.7 * fitting }
+  let title = dressed(scale, body)
+  let height(width) = measure(width: width, title).height
+  let full = height(width)
+  if full < 1.5 * scale * 1em.to-absolute() { title } else {
+    let (narrow, wide) = (widest * scale, width)
+    for _ in range(9) {
+      let middle = (narrow + wide) / 2
+      if height(middle) > full + 0.1pt { narrow = middle } else { wide = middle }
+    }
+    block(width: wide, title)
+  }
+}
+
+// Typst makes headings bold, so the weight has to be reset.
+#let title-font(body) = { set text(font: (s.title-font, "${FALLBACK}"), weight: "regular", number-type: "lining"); body }
+
+// The number and title of a chapter. Text starts at the same height in every chapter, whatever is above it.
+#let opener(number: none, title: none, words: (), extra: 0) = title-font(context {
+  let above = s.space-above
+  let edge = (left: left, center: center, right: right).at(s.title-align)
+  let numbered = text(size: s.number-size * 1pt, styled(if s.title-style == "regular" { "small-caps" } else { s.title-style }, if s.dashes and number != none [—#h(0.45em)#number#h(0.45em)—] else { number }, real: s.title-small-caps))
+  let beside = s.number-beside and number != none and title != none
+  let sized(body) = text(size: s.title-size * 1pt, body)
+  let joined = number + s.beside + title
+  if beside and measure(sized(styled(s.title-style, joined, real: s.title-small-caps))).width > text-width { joined = number + s.beside + linebreak() + title }
+  let heading = sized(fit-title(if beside { joined } else { title }, words, text-width))
+  let parts = if beside or not s.number-line { (if title != none { heading } else { numbered },) }
+    else if title == none { (numbered,) }
+    else { (if number != none { numbered } else { block(height: s.number-size * 1pt) }, v(s.title-size * 1pt), heading) }
+  let body = block(width: 100%, inset: (top: above * step), { set block(spacing: 0pt); align(edge, for part in parts { if type(part) == content and part.func() == v { part } else { block(part) } }) })
+  let least = above * step + s.opener * 1pt
+  let height = calc.max(least, measure(body, width: text-width).height) + s.space-below * step
+  block(width: 100%, height: whole-lines(height) + leading + extra * 1pt, below: 0pt, sticky: true, breakable: false, body)
+})
+
+#let section(id, name: "", level: 1, listed: true, opening: none, body) = {
+  mark("section", id)
+  if opening == none { [#metadata(none)#label(id)] } else {
+    show heading: _ => opener(..opening, extra: tune.at(id, default: (:)).at("gap", default: 0))
+    [#heading(level: level, outlined: false, bookmarked: listed, name)#label(id)]
+  }
+  body
+}
+
+// --- Text ---
+
+#let paragraph(body, indent: true, ..more) = par(first-line-indent: (amount: if indent { s.indent * 1pt } else { 0pt }, all: true), ..more, body)
+
+// How many lines a paragraph takes with a little more or less space between its letters.
+#let probe(key, trackings, body) = context mark("probe", (key, trackings.map(tracking =>
+  calc.round((measure(width: text-width, { set text(tracking: tracking * 1em); body }).height + leading) / step))))
+
+#let p(id, body, indent: true, ..more) = {
+  let own = tune.at(str(id), default: none)
+  let body = paragraph(indent: indent, ..more, mark("from", id) + body + mark("to", id))
+  for (key, trackings) in probes.at(str(id), default: ()) { probe(key, trackings, body) }
+  if own == none { body } else {
+    let own-leading = leading + own.at("leading", default: 0) * 1pt
+    if "gap" in own { v(gap + own.gap * 1pt, weak: true) }
+    set text(tracking: own.at("tracking", default: 0) * 1em)
+    set par(leading: own-leading)
+    body
+  }
+  for image in after.at(str(id), default: ()) { double-page(..image, now: true) }
+}
+
+// The first lines of a chapter, beside a large first letter. If the first paragraph is too short to fill the space,
+// the next ones help. Paragraphs arrive as (words, rest).
+#let drop-cap(quote, initial, paragraphs) = {
+  mark("from", "drop-cap")
+  context {
+    let capital(font, size) = measure(text(font: font, size: size, top-edge: "cap-height", bottom-edge: "baseline", "H")).height
+    let small = capital(s.font, size)
+    let big = 100pt * (((s.drop-lines - 1) * step + small) / capital(s.drop-font, 100pt))
+    let letter = text(font: (s.drop-font, s.font), size: big, top-edge: "cap-height", bottom-edge: "baseline", number-type: "lining", initial)
+    // The tail of a Q or a J needs room on the next line too
+    let tail = measure(text(font: (s.drop-font, s.font), size: big, top-edge: "baseline", bottom-edge: "bounds", initial)).height
+    let count = s.drop-lines + if tail > leading + 0.25 * size { 1 } else { 0 }
+    let side = measure(letter).width + 0.06 * big
+    let narrow = text-width - side
+    let fits(body) = measure(width: narrow, body).height <= lines(count) + 0.1pt
+
+    let beside = none
+    let below = none
+    let full = false
+    let split = false
+    for (i, (words, rest)) in paragraphs.enumerate() {
+      let whole = paragraph(indent: i > 0, words.join(" ") + rest)
+      if full { below += whole }
+      else if fits(beside + whole) { beside += whole }
+      else {
+        let part(count) = paragraph(indent: i > 0, words.slice(0, count).join(" ") + linebreak(justify: s.justify))
+        let (low, high) = (0, words.len())
+        while low < high {
+          let middle = calc.ceil((low + high) / 2)
+          if fits(beside + part(middle)) { low = middle } else { high = middle - 1 }
+        }
+        if low > 0 { beside += part(low) }
+        below = paragraph(indent: i > 0 and low == 0, words.slice(low).join(" ") + rest)
+        full = true
+        split = low > 0
+      }
+    }
+    block(width: 100%, height: lines(count), below: if split { leading } else { gap }, breakable: false, {
+      place(top + std.left, dy: 0.8 * size - small, letter)
+      if quote != none { place(top + std.left, dx: -measure(quote).width - 0.05em, quote) }
+      pad(left: side, beside)
+    })
+    below
+  }
+  mark("to", "drop-cap")
+}
+
+#let ornament(body) = {
+  set par.line(numbering: none)
+  align(center, text(size: s.break-size * 1pt, number-type: "lining", body))
+}
+
+#let scene-break(id) = {
+  let extra = tune.at(id, default: (:)).at("gap", default: 0) * 1pt
+  let body = if s.break-kind == "line" { line(length: 20%, stroke: 0.5pt) }
+    else if s.break-kind == "image" { image(s.break-image, height: s.break-size * 2pt) }
+    else { s.break-text }
+  block(width: 100%, height: size, above: gap + step + extra / 2, below: gap + step + extra / 2, breakable: false, align(horizon, ornament(body)) + mark-end("break", id))
+}
+
+// Blank space between scenes. If it falls between two pages nobody would see it, so then it gets an ornament.
+#let blank-line(id) = {
+  let own = tune.at(id, default: (:))
+  let extra = own.at("gap", default: 0) * 1pt
+  block(width: 100%, height: size, above: gap + extra / 2, below: gap + extra / 2, breakable: false, {
+    if own.at("visible", default: false) { align(horizon, ornament(s.break-text)) }
+    mark-end("blank", id)
+  })
+}
+
+#let subheading(id, level, body) = {
+  show heading: _ => block(above: gap + step, below: gap, sticky: true, breakable: false, width: 100%, title-font({
+    set par(justify: false, leading: leading)
+    set text(hyphenate: false)
+    if level == 1 { text(weight: "bold", body) } else if level == 2 { text(weight: "bold", style: "italic", body) } else { emph(body) }
+  }))
+  let element = heading(level: level + 2, outlined: false, bookmarked: false, body)
+  if id == none { element } else [#element#label(id)]
+}
+
+// Letters, signs and quotations. Half a line of space on both sides keeps the text after it on the grid.
+#let quotation(body) = block(above: gap + step / 2, below: gap + step / 2, inset: (x: calc.max(s.indent, s.size) * 1pt), width: 100%, body)
+#let aligned(side, body) = { set par(justify: false, first-line-indent: 0pt); set align(side); body }
+#let verse(rows) = block(above: gap + step / 2, below: gap + step / 2, inset: (left: s.indent * 1pt), {
+  set par(justify: false, hanging-indent: 1.5em, first-line-indent: 0pt, spacing: leading)
+  for row in rows { par(row) }
+})
+#let listing(body) = block(above: gap + step / 2, below: gap + step / 2, { set par(justify: false); set list(spacing: leading, indent: 0.5em); set enum(spacing: leading, indent: 0.5em); body })
+#let code(body) = block(above: gap + step / 2, below: gap + step / 2, inset: (left: s.indent * 1pt), { set par(justify: false); set text(0.9em, hyphenate: false); body })
+
+#let tabular(columns, heads, aligns, cells, caption) = {
+  let body = {
+    set par(justify: false)
+    set text(0.92em, hyphenate: true, number-type: "lining", number-width: "tabular")
+    table(columns: columns, align: (x, _) => aligns.at(x), inset: (x: 0.5em, y: 0.35em), stroke: none,
+      table.hline(stroke: 0.8pt), ..if heads.len() > 0 { (table.header(..heads.map(head => strong(head))), table.hline(stroke: 0.4pt)) }, ..cells, table.hline(stroke: 0.8pt))
+    if caption != none { block(above: 0.6em, emph(text(0.9em, caption))) }
+  }
+  context {
+    let height = measure(width: text-width, body).height
+    // A table that's longer than half a page may continue on the next one
+    if height > lines(s.lines) / 2 { block(above: gap + step, below: gap + step, align(center, body)) }
+    else { block(above: gap + step, below: gap + step, height: whole-lines(height), width: 100%, breakable: false, align(center + horizon, body)) }
+  }
+}
+
+#let anchor(id) = [#metadata(none)#label(id)]
+
+// --- Front matter ---
+
+#let title-page(title, words, subtitle, author, publisher) = title-font({
+  mark("section", "title-page")
+  set align(center)
+  set par(justify: false)
+  v(s.lines * 0.2 * step)
+  context {
+    // A little smaller if that saves a line
+    let sizes = (1.35, 1.25, 1.15, 1.05)
+    let rows(size) = { let size = s.title-size * size * 1pt; calc.round(measure(width: text-width, text(size: size, fit-title(title, words, text-width))).height / size) }
+    let fewest = calc.min(..sizes.map(rows))
+    text(size: s.title-size * sizes.find(size => rows(size) == fewest) * 1pt, fit-title(title, words, text-width))
+  }
+  if subtitle != "" { v(1.2em); text(size: s.title-size * 0.6pt, styled(if s.title-style == "bold" { "regular" } else { "italic" }, subtitle)) }
+  if author != "" { v(4 * step); text(size: s.title-size * 0.65pt, author) }
+  v(1fr)
+  if publisher != "" { text(size: size, publisher) }
+})
+
+#let half-title(title, words) = title-font({
+  mark("section", "half-title")
+  v(s.lines * 0.25 * step)
+  align(center, text(size: s.title-size * 0.8pt, fit-title(title, words, text-width)))
+})
+
+#let copyright-page(body) = {
+  set text(size: calc.min(0.85 * size, 9pt), hyphenate: false)
+  set par(justify: false, leading: 0.45em, spacing: 1em)
+  v(1fr)
+  body
+}
+
+#let quiet-page(body) = {
+  set par(justify: false)
+  v(s.lines * 0.22 * step)
+  align(center, block(width: 80%, emph(body)))
+}
+
+// Spreads the entries out to suit the page, or draws them closer if that saves a page.
+#let contents(title, words, entries) = context {
+  let heading(space) = title-font(align((left: left, center: center, right: right).at(s.title-align),
+    block(inset: (top: space * step, bottom: space * step), text(size: s.title-size * 1pt, fit-title(title, words, text-width)))))
+  let row(entry) = {
+    let part = entry.kind == "part"
+    let name = if part { small-caps(entry.title) } else { entry.title }
+    let dots = if s.dots and entry.page != "" { box(width: 1fr, inset: (left: 0.5em), align(right, repeat(gap: 0.35em, "."))) }
+    let number = if s.numbered-contents { (align(right, entry.number),) } else { () }
+    (..number, link(label(entry.id), name + dots), align(right + bottom, link(label(entry.id), entry.page))).map(cell => if part { pad(top: 0.6em, cell) } else { cell })
+  }
+  let list(space) = {
+    set par(justify: false, leading: 0.25em)
+    set text(hyphenate: false)
+    grid(columns: if s.numbered-contents { (auto, 1fr, auto) } else { (1fr, auto) }, column-gutter: 1em, row-gutter: space * 1em, ..entries.map(row).flatten())
+  }
+  let fits((space, gutter)) = measure(width: text-width, heading(space) + list(gutter)).height <= lines(s.lines)
+  let choices = ((4, 1.1), (4, 0.9), (4, 0.7), (3, 0.6), (3, 0.5), (2, 0.4), (1.5, 0.3), (1, 0.22))
+  let choice = choices.find(fits)
+  let (space, gutter) = if choice == none { choices.at(2) } else { choice }
+  heading(space)
+  list(gutter)
+}
+
+// --- The book ---
+
+#let book(body) = {
+  set document(title: s.title, author: s.author, description: s.description, date: datetime(year: s.date.at(0), month: s.date.at(1), day: s.date.at(2)))
+  set page(
+    width: page-width, height: page-height, numbering: "i",
+    margin: (inside: s.inside * 1pt, outside: s.outside * 1pt, top: s.top * 1pt, bottom: s.bottom * 1pt),
+    // These are the spaces between the text and the edge of the header, rather than between the lines they're on
+    header: running("header"), header-ascent: s.header-distance * 1pt - 0.8 * size - 0.2 * s.running-size * 1pt,
+    footer: running("footer"), footer-descent: s.footer-distance * 1pt - 0.2 * size - 0.8 * s.running-size * 1pt,
+  )
+  set text(
+    font: (s.font, "${FALLBACK}"), size: size, lang: s.lang, region: s.region, hyphenate: s.hyphenate, ligatures: s.ligatures,
+    number-type: s.number-type, overhang: s.overhang, top-edge: 0.8em, bottom-edge: -0.2em,
+    costs: if s.keep-lines { (widow: 100%, orphan: 100%) } else { (widow: 0%, orphan: 0%) },
+  )
+  set par(justify: s.justify, leading: leading, spacing: gap, linebreaks: "optimized",
+    justification-limits: (spacing: (min: 75%, max: 150%), tracking: (min: -0.01em, max: 0.015em)))
+  set par.line(numbering: _ => mark("line", none))
+  set footnote.entry(gap: 0.3em, separator: line(length: 20%, stroke: 0.4pt))
+  show footnote.entry: it => mark("note", none) + it
+  show raw: set text(font: s.font, size: 1.15em) // Typst makes it 0.8em
+  body
+  [#metadata(pages)<pages>]
+  context [#metadata(query(<mark>).map(item => {
+    let at = item.location().position()
+    (..item.value, at.page, at.y / 1pt, at.x / 1pt)
+  }))<marks>]
+}
+`

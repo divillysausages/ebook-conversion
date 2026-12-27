@@ -1,0 +1,202 @@
+// Whole books, made with the real Pandoc and Typst.
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { suite, test } from 'node:test'
+import { EpubCheck } from '@likecoin/epubcheck-ts'
+import { strFromU8, strToU8, unzipSync } from 'fflate'
+import { host } from '../../cli/host.ts'
+import { plainText } from '../ast.ts'
+import type { Files } from '../files.ts'
+import { createConverter, fileName, findBookFile, withoutRoot } from '../index.ts'
+import type { Book } from '../read.ts'
+import { readBookFile, SETTINGS, type BookFile } from '../settings.ts'
+import { heading, pageBreak, paragraph, picture, table, word } from './word.ts'
+
+const NOW = new Date('2026-01-02T03:04:05Z')
+const converter = createConverter(host)
+
+const sampleFolder = new URL('../../../sample/', import.meta.url)
+const sample: Files = new Map(readdirSync(sampleFolder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
+  const path = `${entry.parentPath}/${entry.name}`.replace(/[\\/]+/g, '/')
+  return [path.slice(path.lastIndexOf('/sample/') + 8), new Uint8Array(readFileSync(path))]
+}))
+const png = sample.get('images/chart.png')!
+
+const files = (contents: Record<string, string | Uint8Array>): Files => new Map(Object.entries(contents).map(([path, content]) => [path, typeof content === 'string' ? strToU8(content) : content]))
+const read = (contents: Record<string, string | Uint8Array>, yaml = '') => converter.read({ files: files(contents), name: 'my-book' }, readBookFile(yaml).book)
+const outline = (book: Book) => book.sections.map(({ kind, number, title }) => [kind, number, plainText(title)].filter(part => part !== undefined && part !== '').join(' '))
+const words = (book: Book) => book.sections.map(({ blocks }) => blocks.map(block => plainText([block])).join('|'))
+
+async function check(epub: Uint8Array) {
+  const { messages } = await EpubCheck.validate(epub)
+  assert.deepEqual(messages.filter(({ severity }) => ['fatal', 'error', 'warning'].includes(severity)), [])
+  return Object.fromEntries(Object.entries(unzipSync(epub)).map(([path, bytes]) => [path, strFromU8(bytes)]))
+}
+
+suite('The sample book', () => {
+  const bookFile = findBookFile(sample)!.book
+
+  test('has its chapters in order and its image in place', async () => {
+    const book = await converter.read({ files: sample, name: 'sample' }, bookFile)
+    assert.deepEqual(outline(book), ['copyright Copyright', 'dedication Dedication', 'chapter 1 The Lamp', 'chapter 2 The Boat', 'chapter 3 The Morning', 'back About the Author'])
+    assert.deepEqual([...book.pictures.values()].map(({ path }) => path), ['images/chart.png', 'images/boat.svg'])
+    assert.equal(book.settings.cover, 'cover.jpg')
+    assert.deepEqual([...book.skipped, ...book.notes], [])
+  })
+
+  test('makes a valid EPUB with a table of contents, and a file for each chapter', async () => {
+    const book = await converter.read({ files: sample, name: 'sample' }, bookFile)
+    const epub = await check(await converter.epub(book, NOW))
+    const entries = [...epub['EPUB/nav.xhtml']!.matchAll(/<a href="(text\/[^"#]+)[^"]*">(.*?)<\/a>/g)].map(([, file, label]) => [file, label!.replace(/<[^>]+>/g, '')])
+    assert.deepEqual(entries.filter(([file]) => !/title_page|cover/.test(file!)).slice(0, 4).map(([, label]) => label), ['Chapter One: The Lamp', 'Chapter Two: The Boat', 'Chapter Three: The Morning', 'About the Author'])
+    assert.equal(new Set(entries.map(([file]) => file)).size, entries.length)
+    assert.match(epub['EPUB/content.opf']!, /<dc:title[^>]*>The Lamp at Gull Rock<.*<dc:creator[^>]*>Ada Merrow</s)
+    assert.match(epub['EPUB/content.opf']!, /2026-01-02T03:04:05Z/)
+  })
+
+  test('gives exactly the same files every time', async () => {
+    const make = async () => {
+      const fresh = createConverter(host)
+      const book = await fresh.read({ files: sample, name: 'sample' }, bookFile)
+      return [await fresh.epub(book, NOW), (await fresh.pdf(book, NOW)).pdf]
+    }
+    const [first, second] = [await make(), await make()]
+    assert.deepEqual(first.map(bytes => bytes.length), second.map(bytes => bytes.length))
+    assert.ok(first.every((bytes, i) => Buffer.compare(bytes, second[i]!) === 0))
+  })
+})
+
+suite('Markdown', () => {
+  test('needs nothing but the text: titles come from the headings, the files or the folder', async () => {
+    const book = await read({ '1.md': '# The Start\n\nHello.', '02-the_long-road.md': 'No heading.', '3.md': 'Three.', '4.md': '# Chapter 4: Home\n\nBye.' })
+    assert.equal(book.settings.title, 'My Book')
+    assert.deepEqual(outline(book), ['chapter 1 The Start', 'chapter 2 The Long Road', 'chapter 3', 'chapter 4 Home'])
+  })
+
+  test('missing, broken and online images are skipped and listed, and the book is still made', async () => {
+    const book = await read({
+      'text/1.md': '# One\n\nBefore.\n\n![](../images/map.png)\n\n![](gone.png)\n\n![](https://example.com/x.png)\n\n![](../fake.jpg) After.\n\n![](../cut.png)',
+      'images/map.png': png, 'fake.jpg': 'not an image', 'cut.png': png.subarray(0, 5000),
+    }, 'cover: nowhere.jpg')
+    assert.deepEqual(book.skipped.map(line => line.split(' in ')[0]!.split(',')[0]), ['gone.png', 'https://example.com/x.png', '../fake.jpg', '../cut.png', 'nowhere.jpg'])
+    assert.deepEqual([...book.pictures.values()].map(({ path }) => path), ['images/map.png'])
+    const epub = await check(await converter.epub(book, NOW))
+    assert.equal(Object.keys(epub).filter(path => path.startsWith('EPUB/media/')).length, 1)
+    assert.ok((await converter.pdf(book, NOW)).pages > 3)
+  })
+
+  test('an image that only Typst finds fault with is left out of the PDF', async () => {
+    const damaged = png.slice()
+    damaged.fill(0, 60, 3000)
+    const book = await read({ '1.md': '# One\n\nText.\n\n![](map.png)\n\nMore.', 'map.png': damaged })
+    const { skipped, pages } = await converter.pdf(book, NOW)
+    assert.match(skipped.join(), /map\.png/)
+    assert.ok(pages > 0)
+  })
+
+  test('HTML, scene breaks, dashes and quotes are tidied up', async () => {
+    const book = await read({ '1.md': '# One\n\n"I\'m <em>here</em>," she said - "at 6 p.m." \'Til then--wait.\n\n<center>* * *</center>\n\nNext.<br>Line. <span onclick="x()">Safe</span> [too]{onclick="x()"}\n\n<script>alert(1)</script>\n\n#\n\n<div align="center">\n\nMiddle.\n\n</div>\n\n<p style="text-align: right">Edge.</p>\n\nLast.\n\n---' })
+    const [text] = words(book)
+    assert.match(text!, /“I’m here,” she said\u00A0– “at 6\u00A0p\.m\.” ’Til then–wait\./)
+    assert.doesNotMatch(text!, /alert|onclick/)
+    assert.equal(book.sections[0]!.blocks.filter(({ t }) => t === 'HorizontalRule').length, 2)
+    assert.deepEqual(book.sections[0]!.blocks.filter(({ t }) => t === 'Div').map(({ c }) => c[0][1][0]), ['center', 'right'])
+    await check(await converter.epub(book, NOW))
+  })
+
+  test('links between chapters work, and links to nowhere become words', async () => {
+    const book = await read({ '1.md': '# One\n\nSee [two](2.md), [its end](2.md#the-end) and [nothing](3.md).', '2.md': '# Two\n\n## The end\n\nBye.' })
+    const { 'EPUB/text/ch001.xhtml': first } = await check(await converter.epub(book, NOW))
+    assert.match(first!, /<a href="ch002\.xhtml#s2">two<\/a>, <a href="ch002\.xhtml#s2-the-end">its\s+end<\/a>\s+and\s+nothing/)
+  })
+})
+
+suite('Word', () => {
+  const lines = ['It was a dark night, and "nobody" was out.', 'She said *nothing* at all - not a **word**.', 'Then it rained.', 'And it rained.', 'It didn\'t stop.']
+  const chapter = (text: string) => [...lines, text].map(line => paragraph(line))
+
+  test('keeps the headings, text, images and tables', async () => {
+    const book = await read({
+      'My Novel.docx': word([
+        paragraph('My Novel', { align: 'center' }), paragraph('by Jane Smith', { align: 'center' }), paragraph('80,000 words'), pageBreak,
+        heading('Dedication'), paragraph('For Tom.'),
+        heading('The Storm'), ...chapter('The end of one.'), picture('A map of the coast'), heading('Later', 2), table([['Name', 'Age'], ['Ann', '41']]),
+        pageBreak, heading('Chapter 2 – The Calm'), ...chapter('One.'), paragraph('* * *', { align: 'center' }), ...chapter('The end.'),
+      ], png),
+    }, 'title: My Novel')
+    assert.deepEqual(outline(book), ['dedication Dedication', 'chapter 1 The Storm', 'chapter 2 The Calm'])
+    assert.match(book.notes.join(), /left out the title page/)
+    const [, storm, calm] = book.sections
+    assert.deepEqual(storm!.blocks.slice(-4).map(({ t }) => t), ['Para', 'Para', 'Header', 'Table'])
+    assert.match(words(book)[1]!, /and “nobody” was out\.\|She said nothing at all\u00A0– not a word\./)
+    assert.match(words(book)[1]!, /didn’t/)
+    assert.equal(calm!.blocks.filter(({ t }) => t === 'HorizontalRule').length, 1)
+    assert.equal(book.pictures.size, 1)
+    await check(await converter.epub(book, NOW))
+    assert.ok((await converter.pdf(book, NOW)).pages > 5)
+  })
+
+  test('finds chapters whose titles are just text, and scenes separated by an empty line', async () => {
+    const book = await read({
+      'draft.docx': word([
+        paragraph('**CHAPTER ONE**', { align: 'center' }), ...chapter('Pause.'), paragraph(''), ...chapter('One.'),
+        paragraph('**CHAPTER TWO**', { align: 'center' }), ...chapter('Two.'), paragraph('Epilogue'), ...chapter('Three.'),
+      ]),
+    })
+    assert.deepEqual(outline(book), ['chapter 1', 'chapter 2', 'unnumbered Epilogue'])
+    assert.equal(book.sections[0]!.blocks.filter(({ t }) => t === 'Div').length, 1)
+  })
+
+  test('a caption from Word is printed under its image in both formats, and one from Markdown only if you ask', async () => {
+    const figure = [picture('A map'), paragraph('The north shore', { style: 'Caption' })]
+    for (const [contents, yaml, shown] of [[{ '1.docx': word([heading('Home'), paragraph('x'), ...figure, paragraph('y')], png) }, '', true], [{ '1.md': '# Home\n\nx\n\n![The north shore](map.png)\n\ny', 'map.png': png }, '', false], [{ '1.md': '# Home\n\nx\n\n![The north shore](map.png)\n\ny', 'map.png': png }, 'image-captions: true', true]] as const) {
+      const book = await read(contents, yaml)
+      const epub = await check(await converter.epub(book, NOW))
+      assert.equal(/<em>The north\s+shore<\/em>/.test(epub['EPUB/text/ch001.xhtml']!), shown)
+      assert.ok((await converter.pdf(book, NOW)).pages > 2)
+    }
+  })
+
+  test('several files make one book', async () => {
+    const book = await read({ '10.docx': word([heading('The End'), paragraph('x')]), '2.docx': word([heading('The Middle'), paragraph('x')]), '1.md': '# The Start\n\nx' })
+    assert.deepEqual(outline(book), ['chapter 1 The Start', 'chapter 2 The Middle', 'chapter 3 The End'])
+  })
+})
+
+suite('Every setting', () => {
+  const text = 'The lamp had been lit since four, and by the time the wind turned there was nothing in the harbour but rope against wood. '.repeat(3)
+  const source = files({
+    'dedication.md': 'For *you*.', '1.md': `![](map.png)\n\n# Part One: Here\n\n# "Quite" a long title for such a short chapter\n\n"${text}"\n\n${text}[^1]\n\n[^1]: A note.\n\n***\n\n${`${text}\n\n`.repeat(6)}`,
+    '2.md': `# 2\n\n"No," he said.\n\n> ${text}\n\n![A caption](map.png)\n\n${`${text}\n\n`.repeat(5)}`, 'afterword.md': '# Afterword\n\nBye.', 'map.png': png, 'cover.png': png,
+  })
+  const choices: Record<string, unknown[]> = {
+    'text': ['', 'Something "special" #1 \\ $x$ *y* <b>'], 'long': ['', 'A\n\nB'], 'toggle': [true, false], 'length': ['0', '0.3in', '9mm'], 'size': ['8pt', '14pt', '30pt'],
+    'font': ['', 'EB Garamond', 'Crimson Text', 'Libre Baskerville', 'Spectral', 'Source Serif 4', 'Source Sans 3', 'Cormorant Garamond'],
+  }
+  const runs = 8
+  for (let run = 0; run < runs; run++) {
+    test(`makes a PDF, mix ${run + 1} of ${runs}`, async () => {
+      const settings = Object.fromEntries(SETTINGS.map(({ key, type, options, min, max }, i) => {
+        const values = options?.map(([value]) => value) ?? (type === 'number' ? [min, max, Math.ceil((min! + max!) / 2)] : choices[type]!)
+        return [key, values[(run + (values.length === 2 ? Math.floor(run / 2) * (i % 2) + i : 0)) % values.length]]
+      }))
+      Object.assign(settings, { 'font-size': ['7pt', '9pt', '12pt', '16pt'][run % 4], 'line-height': [1, 1.4, 1.8][run % 3], 'cover': '', 'language': ['en', 'fr', 'de-CH', 'xx', 'pl'][run % 5] })
+      const bookFile: BookFile = { settings, images: { 'map.png': (['in the text', 'full page', 'double page', 'leave out'] as const)[run % 4]! } }
+      const book = await converter.read({ files: source, name: 'mix' }, bookFile)
+      assert.ok((await converter.pdf(book, NOW)).pages > 8)
+      await check(await converter.epub(book, NOW))
+    })
+  }
+})
+
+test('Files that share a folder lose it, and it names the book', () => {
+  const { files: inside, name } = withoutRoot(files({ 'my-book/1.md': '', 'my-book/images/a.png': '' }))
+  assert.deepEqual([[...inside.keys()], name], [['1.md', 'images/a.png'], 'my-book'])
+  assert.equal(withoutRoot(files({ '1.md': '', 'images/a.png': '' })).files.size, 2)
+  assert.equal(withoutRoot(files({ 'My Novel.docx': '' })).name, 'My Novel')
+})
+
+test('Titles become file names that Windows accepts', () => {
+  assert.equal(fileName('Who? Me: A "Novel" / Part 1.'), 'Who Me - A Novel Part 1')
+  assert.equal(fileName('???'), 'book')
+})

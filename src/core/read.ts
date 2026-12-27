@@ -1,0 +1,400 @@
+// Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
+import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
+import { baseName, extension, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files } from './files.ts'
+import { builtIn, readFont, type FontDetails } from './fonts.ts'
+import type { Pandoc } from './pandoc.ts'
+import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
+import { splitNumber, wordsFor } from './words.ts'
+
+export interface Section {
+  id: string
+  kind: Kind
+  /** Chapters only. */
+  number?: number
+  /** Parts only: "Part One", if that's how the title starts. */
+  label?: string
+  /** Without its number, so it can be empty. */
+  title: Node[]
+  /** The title as the author wrote it, for when the numbers are turned off. */
+  heading: string
+  /** Full-page images that come before the title. */
+  before: Node[]
+  blocks: Node[]
+  /** Whether it's listed on the contents page. */
+  listed: boolean
+}
+
+export interface Picture { path: string, bytes: Uint8Array, width: number, height: number }
+
+/** A font that the author put in the folder. */
+export interface OwnFont extends FontDetails { files: Uint8Array[] }
+
+export interface Book {
+  settings: Settings
+  sections: Section[]
+  /** By the simple name that the document tree uses. */
+  pictures: Map<string, Picture>
+  cover?: { name: string, bytes: Uint8Array }
+  fonts: OwnFont[]
+  /** Images that aren't in the book, and why. */
+  skipped: string[]
+  /** Other things the author should know. */
+  notes: string[]
+}
+
+export interface Source {
+  files: Files
+  /** The name of the folder, or of the file if it's just one. The title of last resort. */
+  name: string
+}
+
+/** One file as Pandoc read it. Settings don't change it, so the web page keeps it between previews. */
+export interface Parsed { file: string, document: Document, media: Files }
+
+const MARKDOWN = 'markdown-implicit_figures-tex_math_dollars-citations-example_lists-raw_tex-native_divs-native_spans-blank_before_header+autolink_bare_uris+wikilinks_title_after_pipe'
+
+export function parseFile(pandoc: Pandoc, file: string, bytes: Uint8Array, smart: boolean): Parsed {
+  if (extension(file) === 'docx') {
+    const { stdout, files } = pandoc.convert({ from: 'docx+empty_paragraphs', to: 'json', 'input-files': ['in.docx'], 'extract-media': 'media' }, '', new Map([['in.docx', bytes]]))
+    return { file, document: JSON.parse(stdout), media: files }
+  }
+  const markdown = decode(bytes)
+    // Obsidian's way of adding an image
+    .replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '![](<$1>)')
+    // Centred stars would be a list inside a list
+    .replace(/^[ \t]*<center>[\s*#~•-]+<\/center>[ \t]*$/gim, '\n***\n')
+  const { stdout } = pandoc.convert({ from: MARKDOWN + (smart ? '+smart' : '-smart'), to: 'json' }, markdown)
+  return { file, document: JSON.parse(stdout), media: new Map() }
+}
+
+/** Most files are UTF-8. Older Windows programs write another encoding, which would garble quotes and accents. */
+function decode(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
+/** The files to read, in the order of the book. */
+export function chapterFiles(files: Files, listed?: ChapterEntry[]) {
+  return orderChapters([...files.keys()].filter(path => !isIgnored(path)), listed)
+}
+
+export function assemble(source: Source, { settings: chosen, chapters: listed, images: placements = {} }: BookFile, parsed: Map<string, Parsed>): Book {
+  const paths = [...source.files.keys()].filter(path => !isIgnored(path))
+  const { chapters, leftOut, missing } = orderChapters(paths, listed)
+  const notes = missing.map(file => `${file} is in book.yaml's chapter list, but not in the folder.`)
+  if (leftOut.length) notes.push(`Not in book.yaml's chapter list, so left out: ${leftOut.join(', ')}.`)
+
+  // Details from a file with nothing but metadata, or from a Word document, stand in for book.yaml
+  const entries = chapters.map(entry => ({ ...entry, ...parsed.get(entry.file)! })).filter(({ document }) => document)
+  const written = entries.filter(({ document }) => document.blocks.length)
+  const only = written.length === 1 ? written[0] : undefined
+  const found: Partial<Settings> = {}
+  for (const { document } of [...entries.filter(entry => !written.includes(entry)), ...only ? [only] : []]) Object.assign(found, details(document.meta), { ...found })
+  if (only) found.title ??= titleHeading(only.document.blocks)
+  const given = Object.entries(chosen).filter(([key, value]) => value !== '' || !(key in found))
+  const settings = complete({ ...found, ...Object.fromEntries(given) })
+  settings.title ||= titleFromName(source.name) || 'Untitled'
+  settings.language = languageCode(settings.language)
+  const fonts = ownFonts(source.files, notes)
+  checkFonts(settings, fonts, notes)
+
+  // Every link to an image is replaced by a simple name, which both formats and every system can handle
+  const pictures = new Map<string, Picture>()
+  const skipped: string[] = []
+  const names = new Map<string, string>()
+  const addPicture = (path: string, bytes: Uint8Array): string | undefined => {
+    const image = readImage(bytes)
+    if (!image) return undefined
+    const name = names.get(path) ?? `image${names.size + 1}.${image.type === 'jpeg' ? 'jpg' : image.type}`
+    names.set(path, name)
+    pictures.set(name, { path, bytes, width: image.width, height: image.height })
+    return name
+  }
+
+  const sections: Section[] = []
+  const origins: { file: string, contents?: boolean }[] = []
+  const anchors = new Map<string, string>() // "file#id" to the id in the book
+  for (const entry of written) {
+    const media = new Map([...entry.media].map(([path, bytes]) => [`${entry.file}/${path.replace(/^media\//, '')}`, bytes]))
+    const usePicture = (node: Node): Node[] => {
+      const [attr, alt, [url]] = node.c as [Attributes, Node[], [string, string]]
+      const skip = (reason: string) => {
+        skipped.push(`${shortUrl(url)} in ${baseName(entry.file)}: ${reason}`)
+        return []
+      }
+      const inline = /^data:image\/[^,]*;base64,(.*)$/s.exec(url)
+      if (/^[a-z]{2,}:/i.test(url) && !inline) return skip('it\'s on the web. Save it in the book\'s folder and link to it there.')
+      const path = inline ? `${entry.file}/${url.length}-${url.slice(-24)}` : extension(entry.file) === 'docx' ? `${entry.file}/${url.replace(/^media\//, '')}` : findFile(url, folderOf(entry.file), source.files.keys())
+      const bytes = inline ? Uint8Array.from(atob(inline[1]!.replace(/\s/g, '')), char => char.charCodeAt(0)) : path === undefined ? undefined : media.get(path) ?? source.files.get(path)
+      if (!bytes) return skip('it isn\'t in the folder.')
+      const placement = placements[path!] ?? placementFrom(attr[1], path!)
+      if (placement === 'leave out') return []
+      const name = addPicture(path!, bytes)
+      if (!name) return skip('it\'s damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.')
+      return [{ t: 'Image', c: [[attr[0], [placement.replace(' ', '-'), ...attr[1].filter(name => name === 'captioned')], attr[2]], alt, [name, '']] }]
+    }
+
+    const cleaned = clean(entry.document.blocks, { language: settings.language, smart: settings['smart-quotes'], word: extension(entry.file) === 'docx' })
+    const withPictures = rebuild(cleaned, {
+      inlines: nodes => nodes.some(({ t }) => t === 'Image') ? nodes.flatMap(node => node.t === 'Image' ? usePicture(node) : [node]) : nodes,
+      blocks: nodes => nodes.filter(node => !((node.t === 'Para' || node.t === 'Plain') && !node.c.length)),
+    })
+    const parts = splitChapters(withPictures)
+    if (entry === only && settings['title-page'] && isTitlePage(parts, settings.title)) {
+      while (parts.length > 1 && isTitlePage(parts, settings.title)) parts.shift()
+      notes.push(`I left out the title page in ${baseName(entry.file)}, as the book makes its own.`)
+    }
+    parts.forEach((part, i) => {
+      const id = `s${sections.length + 1}`
+      const own = i === 0 ? entry.title ?? ((parts.length === 1 && !part.heading && metaText(entry.document.meta.title)) || undefined) : undefined
+      const heading = own ?? (part.heading ? plainText(part.heading) : parts.length === 1 ? nameToTitle(entry.file) : '')
+      // A file is what its name or the chapter list says. In a file with many chapters, each title decides.
+      const kind = (i === 0 && entry.kind !== 'chapter' && parts.length === 1 ? entry.kind : kindFromName(heading)) ?? (heading ? 'chapter' : 'front')
+      for (const old of part.ids) anchors.set(`${entry.file}#${old}`, old === part.headingId ? id : `${id}-${old}`)
+      if (i === 0) anchors.set(`${entry.file}#`, id)
+      sections.push({
+        id, kind, heading: heading.trim(), before: part.before,
+        title: own === undefined && part.heading ? part.heading : heading ? [text(heading.trim())] : [],
+        blocks: part.blocks, listed: true,
+      })
+      origins.push({ file: entry.file, contents: entry.contents })
+    })
+  }
+  settleKinds(sections)
+  number(sections)
+  sections.forEach((section, i) => {
+    // The chapters of an excerpt from another book are often just numbers
+    section.listed = origins[i]!.contents ?? !(['copyright', 'dedication', 'epigraph'].includes(section.kind) || (section.kind === 'back' && isJustNumber(section)))
+  })
+  if (!sections.some(({ kind }) => kind === 'copyright') && (settings.rights || settings.isbn)) sections.unshift(copyrightPage(settings))
+
+  sections.filter(({ id }) => id !== 'copyright').forEach((section, i) => {
+    const { id } = section
+    const { file } = origins[i]!
+    const resolve = (url: string): string | undefined => {
+      if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return url
+      const [path, anchor = ''] = url.split('#') as [string, string?]
+      const target = path ? findFile(path, folderOf(file), paths.filter(isText)) : file
+      const found = target && (anchors.get(`${target}#${anchor}`) ?? (path ? anchors.get(`${target}#`) : undefined))
+      return found ? `#${found}` : undefined
+    }
+    section.blocks = rebuild(section.blocks, {
+      // A link that leads nowhere would be an error in an EPUB, so it goes back to being words
+      inlines: nodes => nodes.flatMap(node => {
+        if (node.t === 'Span' && node.c[0][0]) return [{ t: 'Span', c: [[`${id}-${node.c[0][0]}`, ...node.c[0].slice(1)], node.c[1]] }]
+        if (node.t !== 'Link') return [node]
+        const url = resolve(node.c[2][0])
+        return url ? [{ t: 'Link', c: [node.c[0], node.c[1], [url, '']] }] : node.c[1]
+      }),
+      blocks: nodes => nodes.map(node => node.t === 'Header' || node.t === 'Div' ? withId(node, id) : node),
+    })
+  })
+
+  const used = new Set([...pictures.values()].map(({ path }) => path))
+  const cover = settings.cover ? findFile(settings.cover, '', source.files.keys()) : findCover(paths, used)
+  if (settings.cover && !cover) skipped.push(`${settings.cover}, the cover: it isn't in the folder.`)
+  const front = cover && readImage(source.files.get(cover)!)
+  if (cover && !front) skipped.push(`${cover}, the cover: it's damaged, or not a kind of image that books can use. Save it as a JPEG or PNG.`)
+  settings.cover = cover && front ? cover : ''
+  return {
+    settings, sections, pictures, fonts, skipped, notes,
+    ...cover && front ? { cover: { name: `cover.${front.type === 'jpeg' ? 'jpg' : front.type}`, bytes: source.files.get(cover)! } } : {},
+  }
+}
+
+function withId(node: Node, section: string): Node {
+  const at = node.t === 'Header' ? 1 : 0
+  const [id, ...rest] = node.c[at] as Attributes
+  const c = [...node.c]
+  c[at] = [id ? `${section}-${id}` : '', ...rest]
+  return { t: node.t, c }
+}
+
+export const isJustNumber = ({ heading }: Section) => /^[\divxlc]+\.?$/i.test(heading)
+
+/** Fonts by family, from the files in the folder. */
+export function ownFonts(files: Files, notes: string[] = []): OwnFont[] {
+  const families = new Map<string, OwnFont>()
+  for (const [path, bytes] of files) {
+    if (!isFont(path)) continue
+    const font = readFont(bytes)
+    if (!font) notes.push(`${path} isn't a font I can read.`)
+    else if (font.variable) notes.push(`${path} is a variable font, which I can't use yet. The font's download usually has a "static" folder with a file for each style.`)
+    else {
+      const key = font.family.toLowerCase()
+      const family = families.get(key) ?? { ...font, files: [] }
+      family.smallCaps ||= font.smallCaps
+      family.files.push(bytes)
+      families.set(key, family)
+    }
+  }
+  return [...families.values()]
+}
+
+/** A font that isn't there would silently become another one. */
+function checkFonts(settings: Settings, own: OwnFont[], notes: string[]) {
+  for (const key of ['font', 'chapter-font', 'drop-cap-font'] as const) {
+    const name = settings[key]
+    const family = name && (own.find(font => font.family.toLowerCase() === name.trim().toLowerCase()) ?? builtIn(name))?.family
+    if (name && !family) notes.push(`There's no font called "${name}", so I used ${key === 'font' ? 'Merriweather' : 'the font of the text'}. To use your own font, put its .ttf or .otf files in the book's folder.`)
+    settings[key] = family || (key === 'font' ? SETTINGS.find(setting => setting.key === 'font')!.default as string : '')
+  }
+}
+
+const shortUrl = (url: string) => url.startsWith('data:') ? 'An embedded image' : url.length > 80 ? `${url.slice(0, 77)}...` : url
+
+const metaText = (node?: Node): string => !node ? '' : node.t === 'MetaString' ? node.c : node.t === 'MetaInlines' ? plainText(node.c) : node.t === 'MetaBlocks' ? node.c.map((block: Node) => plainText([block])).join('\n\n') : node.t === 'MetaBool' ? String(node.c) : ''
+
+/** The names Pandoc uses for these are a little different from book.yaml's. */
+function details(meta: Document['meta']): Partial<Settings> {
+  const people = (node?: Node): string => !node ? '' : node.t === 'MetaList' ? node.c.map(people).filter(Boolean).join(', ') : node.t === 'MetaMap' ? metaText(node.c.text ?? node.c.name) : metaText(node)
+  const found = {
+    title: metaText(meta.title), subtitle: metaText(meta.subtitle), author: people(meta.author) || people(meta.creator),
+    language: metaText(meta.lang ?? meta.language), publisher: metaText(meta.publisher), rights: metaText(meta.rights ?? meta.copyright),
+    date: metaText(meta.date), description: metaText(meta.description), cover: metaText(meta['cover-image'] ?? meta.cover),
+  }
+  return Object.fromEntries(Object.entries(found).filter(([, value]) => value))
+}
+
+/** "en-UK" is a common mistake, and "en_GB" a common spelling. */
+export function languageCode(value: string): string {
+  try {
+    const code = value.trim().replaceAll('_', '-')
+    return Intl.getCanonicalLocales(/^en-uk$/i.test(code) ? 'en-GB' : code)[0] ?? 'en'
+  } catch {
+    return 'en'
+  }
+}
+
+/** Where a use of an image goes. usePicture leaves this on the image as its class. */
+export const placementOf = (image: Node) => (image.c[0] as Attributes)[1][0]!.replace('-', ' ') as Placement
+
+/** The words to print under an image, if any. */
+export const captionOf = (image: Node, settings: Settings): Node[] => settings['image-captions'] || (image.c[0] as Attributes)[1].includes('captioned') ? image.c[1] : []
+
+/** Images can be placed with a class in Markdown, or by naming the file. */
+function placementFrom(classes: string[], path: string): Placement {
+  const name = plainName(withoutExtension(baseName(path)))
+  if (classes.includes('full-page') || /\b(full|single) ?page\b/.test(name)) return 'full page'
+  if (classes.includes('double-page') || /\b(double|two) ?page\b/.test(name)) return 'double page'
+  return 'in the text'
+}
+
+/** "03-the-lighthouse.md" is called "The Lighthouse", and "chapter1.md" is "Chapter 1". */
+function nameToTitle(file: string): string {
+  const name = withoutExtension(baseName(file)).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])0*(\d)/g, '$1 $2')
+  return titleFromName(name.replace(/^\d+[-_.\s]+(?=\D)/, '').replace(/^0+(?=\d)/, ''))
+}
+
+interface Part { heading?: Node[], headingId?: string, ids: string[], before: Node[], blocks: Node[] }
+
+const bare = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/** The book's title, if the file starts with it: a heading above the level of the chapters, which only it has. */
+function titleHeading(blocks: Node[]): string | undefined {
+  const headings = blocks.filter(({ t }) => t === 'Header')
+  const [first] = headings
+  const level = chapterLevel(blocks)
+  if (!first || first.c[0] >= level || headings.filter(({ c }) => c[0] < level).length > 1) return undefined
+  return plainText(first.c[2]).trim() || undefined
+}
+
+/** Many manuscripts start with the title and the author's details, which the book's own title page already has. */
+function isTitlePage([first, second]: Part[], title: string): boolean {
+  if (!first || !second || first.blocks.some(loneImage)) return false
+  const words = bare(plainText([...first.heading ?? [], text(' '), ...first.blocks.flatMap(block => [block, text(' ')])]))
+  return words.split(' ').length <= 60 && ` ${words} `.includes(` ${bare(title)} `) && (!first.heading || bare(plainText(first.heading)) === bare(title))
+}
+
+/** Most chapters are level 1 headings. Some manuscripts keep that level for the book's title, or skip it. */
+function chapterLevel(blocks: Node[]): number {
+  const headings = blocks.filter(({ t }) => t === 'Header')
+  const levels = [...new Set(headings.map(({ c }) => c[0] as number))].sort((a, b) => a - b)
+  const [top = 1, next] = levels
+  const below = headings.filter(({ c }) => c[0] === next)
+  const like = below.filter(({ c }) => /^(chapter\b|prologue|epilogue|\d+\b)/i.test(plainText(c[2])))
+  return next && headings.filter(({ c }) => c[0] === top).every(({ c }) => !/^chapter\b|^\d+$/i.test(plainText(c[2]))) && like.length >= 2 && like.length >= below.length / 2 ? next : top
+}
+
+function splitChapters(blocks: Node[]): Part[] {
+  const level = chapterLevel(blocks)
+  const parts: Part[] = [{ ids: [], before: [], blocks: [] }]
+  for (const node of blocks) {
+    const part = parts.at(-1)!
+    if (node.t === 'Header' && node.c[0] <= level) {
+      const [, [id], heading] = node.c as [number, Attributes, Node[]]
+      const fresh: Part = { heading, headingId: id, ids: [id], before: [], blocks: [] }
+      // An image just before a title belongs to that chapter
+      if (parts.length === 1 && !part.heading && part.blocks.every(block => loneImage(block) || isPageBreak(block))) {
+        fresh.before = part.blocks.filter(loneImage)
+        parts.pop()
+      }
+      parts.push(fresh)
+      continue
+    }
+    for (const { t, c } of everyNode([node])) {
+      const id = t === 'Header' ? c[1][0] : t === 'Span' || t === 'Div' ? c[0][0] : ''
+      if (id) part.ids.push(id)
+    }
+    part.blocks.push(node.t === 'Header' ? { t: 'Header', c: [node.c[0] - level + 1, node.c[1], node.c[2]] } : node)
+  }
+  const chapterTitles = findPlainTitles(parts)
+  return chapterTitles.filter(part => part.heading || part.blocks.length)
+}
+
+/** For authors who fill in the copyright line rather than write a page. */
+function copyrightPage(settings: Settings): Section {
+  const lines = [
+    ...settings.rights ? [settings.rights] : [`© ${[/\d{4}/.exec(settings.date)?.[0], settings.author].filter(Boolean).join(' ')}`, wordsFor(settings.language).rights],
+    settings.publisher, settings.isbn && `ISBN ${settings.isbn}`,
+  ]
+  return {
+    id: 'copyright', kind: 'copyright', title: [text('Copyright')], heading: 'Copyright', before: [], listed: false,
+    blocks: lines.filter(Boolean).map(line => ({ t: 'Para', c: [text(line as string)] })),
+  }
+}
+
+const PLAIN_TITLE = /^(chapter\s+([\divxlc]+|[a-z]+(-[a-z]+)?)\b.{0,60}|prologue|epilogue)$/i
+
+/** Many Word manuscripts have chapter titles that are just text in bold or capitals, not headings. */
+function findPlainTitles(parts: Part[]): Part[] {
+  const [only] = parts
+  if (parts.length !== 1 || !only || only.heading) return parts
+  const isTitle = (node: Node) => node.t === 'Para' && PLAIN_TITLE.test(plainText([node]).trim())
+  if (only.blocks.filter(isTitle).length < 2) return parts
+  const found: Part[] = [{ ids: only.ids, before: [], blocks: [] }]
+  for (const node of only.blocks) {
+    if (isTitle(node)) found.push({ heading: [text(plainText([node]).trim())], ids: [], before: [], blocks: [] })
+    else found.at(-1)!.blocks.push(node)
+  }
+  return found
+}
+
+/** Titles alone can mislead: "Acknowledgements" after the story is back matter, not front matter. */
+function settleKinds(sections: Section[]) {
+  const first = sections.findIndex(({ kind }) => kind === 'chapter' || kind === 'part' || kind === 'unnumbered')
+  const epilogue = sections.findLastIndex(({ heading }) => /^epilogue\b/i.test(heading))
+  sections.forEach((section, i) => {
+    if (first >= 0 && i > first && isFront(section.kind)) section.kind = 'back'
+    if (first >= 0 && i < first && section.kind === 'back') section.kind = 'front'
+    if (epilogue >= 0 && i > epilogue && section.kind === 'chapter' && !/^chapter\b/i.test(section.heading)) section.kind = 'back'
+  })
+}
+
+function number(sections: Section[]) {
+  let count = 0
+  for (const section of sections) {
+    const [start, label] = section.kind === 'part' ? /^(\p{L}+\s+[\p{L}\d-]+)\s*[:.\-–—|]\s*(?=\S)/u.exec(section.heading) ?? [] : []
+    if (label) {
+      section.label = label
+      section.title = dropStart(section.title, start!.length)
+    }
+    if (section.kind !== 'chapter') continue
+    const { number, title } = splitNumber(section.heading, count + 1)
+    count = section.number = number ?? count + 1
+    if (number !== undefined) section.title = dropStart(section.title, section.heading.length - title.length)
+  }
+}
