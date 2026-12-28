@@ -29,25 +29,23 @@ export interface WriterOptions {
   /** Lines and words in the opening of a chapter, or all the words on its first line. */
   dropCap: number
   smallCaps: number | 'line'
-  /** Whether there's an ornament between scenes, or just space. */
-  breaks: boolean
   /** Every id that something can link to. */
   ids: Set<string>
 }
 
 export type Writer = ReturnType<typeof createWriter>
 
-export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, ids }: WriterOptions) {
+export function createWriter({ pictures, settings, dropCap, smallCaps, ids }: WriterOptions) {
+  let section = ''
   let count = 0
-  const next = () => ++count
-  /** Lets pages.ts adjust the space around a quotation, a poem or a list. */
-  const edges = () => string(`q${next()}`)
+  /** An id, for pages.ts to adjust the space around it. Every section counts on its own, so that a change in one leaves the others as they are. */
+  const next = () => `${section}.${++count}`
   /** Only the outer one of nested lists gets space around it. */
   let inList = false
   const listing = (write: () => string) => {
     if (inList) return write()
     inList = true
-    const code = `listing(${edges()}, ${write()})`
+    const code = `listing(${string(next())}, ${write()})`
     inList = false
     return code
   }
@@ -99,9 +97,9 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
         const [level, [id], heading] = node.c as [number, Attributes, Node[]]
         return `subheading(${typst(id && ids.has(id) ? id : null)}, ${Math.max(1, level - 1)}, ${inlines(heading)})`
       }
-      case 'HorizontalRule': return `${breaks ? 'scene-break' : 'blank-line'}(${string(`b${next()}`)})`
-      case 'BlockQuote': return `quotation(${edges()}, ${nested(node.c)})`
-      case 'LineBlock': return `verse(${edges()}, (${node.c.map((row: Node[]) => inlines(row.map((part, i) => i || part.t !== 'Str' ? part : text((part.c as string).replace(/^\s+/, space => '\u00A0'.repeat(space.length))))) + ',').join(' ')}))`
+      case 'HorizontalRule': return `scene-break(${string(next())})`
+      case 'BlockQuote': return `quotation(${string(next())}, ${nested(node.c)})`
+      case 'LineBlock': return `verse(${string(next())}, (${node.c.map((row: Node[]) => inlines(row.map((part, i) => i || part.t !== 'Str' ? part : text((part.c as string).replace(/^\s+/, space => '\u00A0'.repeat(space.length))))) + ',').join(' ')}))`
       case 'BulletList': return listing(() => `list(${node.c.map((item: Node[]) => nested(item, false)).join(', ')})`)
       case 'OrderedList': {
         const [[start, style, delimiter], items] = node.c as [[number, Node, Node], Node[][]]
@@ -109,19 +107,19 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
         return listing(() => `enum(start: ${start}, numbering: ${string(delimiter.t === 'TwoParens' ? `(${sign})` : delimiter.t === 'OneParen' ? `${sign})` : `${sign}.`)}, ${items.map(item => nested(item, false)).join(', ')})`)
       }
       case 'DefinitionList': return listing(() => `terms(${node.c.map(([term, definitions]: [Node[], Node[][]]) => `terms.item(${inlines(term)}, ${sequence(definitions.map(definition => nested(definition, false)))})`).join(', ')})`)
-      case 'CodeBlock': return `code(${edges()}, raw(block: true, ${string(node.c[1])}))`
+      case 'CodeBlock': return `code(${string(next())}, raw(block: true, ${string(node.c[1])}))`
       case 'Table': return table(node)
       case 'Div': {
         const [[id, classes], inside] = node.c as [Attributes, Node[]]
         if (isPageBreak(node)) return '{ mark("stop", none); pagebreak(weak: true) }'
-        if (isEmptyLine(node)) return `blank-line(${string(`b${next()}`)})`
+        if (isEmptyLine(node)) return `blank-line(${string(next())})`
         const side = classes.includes('center') ? 'center' : classes.includes('right') ? 'right' : ''
         const body = side ? `aligned(${side}, {\n${flow(inside, { indent: false })}\n})` : flow(inside)
-        return id && ids.has(id) ? `anchor(${string(id)})\n${body}` : body
+        return `{\n${id && ids.has(id) ? `anchor(${string(id)})\n` : ''}${body}\n}`
       }
       case 'Para': case 'Plain': {
         const image = loneImage(node)
-        return image ? picture(image) : `p(${next()}, ${inlines(node.c)})`
+        return image ? picture(image) : `p(${string(next())}, ${inlines(node.c)})`
       }
       default: return ''
     }
@@ -139,7 +137,7 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
       const code = [path, typst(words || null), ...placement === 'text area' ? [caption.length ? inlines(caption) : 'none'] : []].join(', ')
       const own = `own-${kind}(${code})`
       if (before) return own
-      const id = `i${next()}`
+      const id = next()
       plates.set(id, { moved: [id, `/images/${name}`, words || null], own })
       return `${kind}(${string(id)}, ${code})`
     }
@@ -147,7 +145,7 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
     const size = pairs.find(([key]) => key === 'width')?.[1].replace(/inch$/, 'in') ?? ''
     const [, amount, unit = 'px'] = /^(\d*\.?\d+)(px|in|cm|mm|pt|%)?$/.exec(size) ?? []
     const width = !amount ? 'auto' : unit === 'px' ? `${Number(amount) * 0.75}pt` : size
-    return `picture(${string(`i${next()}`)}, ${path}, width: ${width}, alt: ${typst(words || null)}${caption.length ? `, caption: ${inlines(caption)}` : ''})`
+    return `picture(${string(next())}, ${path}, width: ${width}, alt: ${typst(words || null)}${caption.length ? `, caption: ${inlines(caption)}` : ''})`
   }
 
   function table(node: Node): string {
@@ -164,8 +162,8 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
     return `tabular(${list(widths)}, ${list(heads)}, ${list(aligns)}, ${list(rest)}, ${typst(plainText(caption) || null)})`
   }
 
-  /** The blocks of a chapter. The first paragraph, and the first after a break or a heading, has no indent. */
-  function flow(nodes: Node[], { indent = true, opening = false } = {}): string {
+  /** The blocks of a chapter, one by one. The first paragraph, and the first after a break or a heading, has no indent. */
+  function statements(nodes: Node[], { indent = true, opening = false } = {}): string[] {
     const lines: string[] = []
     let first = true
     let opened = !opening
@@ -182,12 +180,15 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
       if (start) {
         lines.push(start.code)
         i += start.used - 1
-      } else lines.push(`p(${next()}${first || !indent ? ', indent: false' : ''}${hasLongWord(node) ? ', justify: false' : ''}, ${!opened && smallCaps ? withSmallCaps(node.c) : inlines(node.c)})`)
+        count += start.used // So that the others have the same ids as without a drop cap
+      } else lines.push(`p(${string(next())}${first || !indent ? ', indent: false' : ''}${hasLongWord(node) ? ', justify: false' : ''}, ${!opened && smallCaps ? withSmallCaps(node.c) : inlines(node.c)})`)
       opened = true
       first = false
     }
-    return lines.join('\n')
+    return lines.filter(Boolean) // Nothing is left of an image that's skipped, for one
   }
+
+  const flow = (...given: Parameters<typeof statements>) => statements(...given).join('\n')
 
   const isBreak = ([node]: Node[]) => node!.t === 'LineBreak'
   const list = (words: Node[][]) => `(${words.map(word => `${isBreak(word) ? 'none' : inlines(word)},`).join(' ')})`
@@ -216,7 +217,13 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
     return { code: `drop-cap(${typst(quote || null)}, ${string(letter)}, (${paragraphs.join(', ')},))`, used: paragraphs.length }
   }
 
-  return { inlines, nested, flow, picture, plates }
+  /** Everything after this is in another section. */
+  function start(id: string) {
+    section = id
+    count = 0
+  }
+
+  return { start, inlines, nested, flow, statements, picture, plates }
 }
 
 /** Web addresses don't break well, which would leave big holes in justified lines. */

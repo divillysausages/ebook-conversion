@@ -150,7 +150,7 @@
     if (event.pointerType !== 'mouse' && Math.abs(by) > 40) turn(by < 0 ? 1 : -1)
   }}>
     {#if sheets}
-      <div class={['spread', { outdated: studio.outdated }]} role="img" aria-label={page < 1 ? 'The back, the spine and the front of the cover' : `${visible.length > 1 ? 'Pages' : 'Page'} ${visible.join(' and ')}`}>
+      <div class={['spread', { outdated: studio.outdated, quick: studio.quick }]} role="img" aria-label={page < 1 ? 'The back, the spine and the front of the cover' : `${visible.length > 1 ? 'Pages' : 'Page'} ${visible.join(' and ')}`}>
         {#each sheets as { sheet, width, height, over }, i}
           <div class={['page', { blank: !sheet }, sheets.length > 1 && (i ? 'right' : 'left')]} style:width="{width}px" style:height="{height}px">
             <div class="paper" {@attach node => node.replaceChildren(...sheet ? [sheet.canvas] : [])}></div>
@@ -246,6 +246,10 @@
   .outdated {
     opacity: 0.35;
     transition: opacity 0.2s;
+  }
+
+  .outdated.quick {
+    transition-delay: 0.3s;
   }
 
   .page {

@@ -5,9 +5,9 @@ import { createDrawings, PRINT_DPI, tooSmall, type Drawings, type Original } fro
 import { isQuiet, isStory } from './files.ts'
 import { builtIn } from './fonts.ts'
 import type { Images } from './images.ts'
-import { createPages } from './pages.ts'
+import { createPages, type Pages } from './pages.ts'
 import { contentsTitle, isJustNumber, isOnContents, placementOf, type Book, type Section } from './read.ts'
-import { pageSize, toPoints, type Settings } from './settings.ts'
+import { pageSize, SETTINGS, toPoints, type Settings } from './settings.ts'
 import { TEMPLATE } from './template.ts'
 import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
@@ -37,6 +37,13 @@ interface PageInfo { header: string | null, footer: string | null, number: strin
 /** Laying out again only takes a fraction of the first time, and it's nearly always done after four. */
 const MOST_ROUNDS = 12
 
+/** A finished layout: the changes that made everything fit, and where it all ended up. */
+interface Finished { pages: Pages, marks: Mark[], pictures: Book['pictures'], /** The pages it takes up. */ cover: number, top: number }
+
+/** The last few layouts, by their text and the settings that can move it. They belong to one Typst, as that has the fonts. */
+const finished = new WeakMap<Typst, Map<string, Finished>>()
+const MOST_FINISHED = 5
+
 /**
  * One version is to read on a screen, so it's light. The other is to print, and has what printers ask for: sharp images,
  * no links, bookmarks or details of the book, bleed if it needs it, and no cover, as that's a separate file.
@@ -51,7 +58,7 @@ export async function makePdf(typst: Typst, images: Images, whole: Book, now: Da
     if (book.cover) originals.set(`/images/${book.cover.name}`, { path: book.settings.cover, bytes: book.cover.bytes })
     const drawings = createDrawings(typst, images, originals)
     try {
-      const { notes, ...made } = await layOut(drawings, book, now, print)
+      const { notes, ...made } = await layOut(drawings, finished.get(typst) ?? finished.set(typst, new Map()).get(typst)!, book, now, print)
       return { ...made, skipped, notes: [...missing, ...notes] }
     } catch (error) {
       // The book is made without the images that can't be read
@@ -89,44 +96,61 @@ export function missingCharacters(texts: [place: string, text: string][], charac
   return missing.size ? [`The PDF has a box instead of ${some(missing, 20, ' ')} (in ${some(places, 3, ', ')}), because its fonts don't have ${missing.size > 1 ? 'them' : 'it'}. Put a font that does in the book's folder, as a .ttf or .otf file.`] : []
 }
 
-async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean): Promise<Omit<Pdf, 'skipped'>> {
+async function layOut(drawings: Drawings, finished: Map<string, Finished>, book: Book, now: Date, print: boolean): Promise<Omit<Pdf, 'skipped'>> {
   const { settings } = book
   const bleed = print ? bleedFor(book) : 0
   const shape = measurePage(settings, bleed, print && settings['crop-marks'])
-  const { main, contents, titles, plates } = writeBook(book)
-  const constants = `#let s = ${value(describe(book, shape, now, print))}`
-  const typeset = (data: string) => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
+  const { main, texts, contents, titles, plates } = writeBook(book)
+  const constants = describe(book, shape, now, print)
+  const typeset = (data: string) => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data, ...texts })
+  const sharpen = (marks: Mark[]) => drawings.sharpen(marks, print ? PRINT_DPI : settings['screen-dpi'], print)
 
-  const pages = createPages(shape, settings['page-bottoms'])
-  let table: (PageInfo | null)[] = []
-  let starts = new Map<string, number>()
   let layout: Layout | undefined
   let last = ''
-  for (let round = 0; round < MOST_ROUNDS; round++) {
-    const data = [
-      constants,
-      `#let pages = ${value(table)}`,
-      `#let entries = ${value(contents(table, starts))}`,
-      `#let tune = ${value(Object.fromEntries(pages.tuning))}`,
-      `#let probes = ${value(Object.fromEntries(Map.groupBy(pages.probes, ([key]) => key.split(' ')[0]!)))}`,
-      `#let floating = ${value([...pages.floating])}`,
-      `#let moved = ${value(Object.fromEntries(pages.moved))}`,
-      `#let after = ${value(Object.fromEntries([...Map.groupBy([...pages.moved].filter(([, place]) => typeof place === 'number'), ([, paragraph]) => String(paragraph))].map(([paragraph, images]) => [paragraph, images.map(([id]) => plates.get(id)!.moved)])))}`,
-    ].join('\n')
-    if (data === last) break
-    last = data
-    layout?.free()
-    layout = typeset(data)
-    pages.review(layout.marks)
-    ;({ table, starts } = headersAndNumbers(book, layout.marks))
+  /** Lays out the book again and again until nothing changes. `review` can change the pages after each round, or stop it. */
+  function repeat(pages: Pages, { table, starts }: Running, review: (marks: Mark[]) => boolean | void): boolean {
+    for (let round = 0; round < MOST_ROUNDS; round++) {
+      const data = [
+        constants,
+        define({
+          pages: table, entries: contents(table, starts), tune: Object.fromEntries(pages.tuning),
+          probes: Object.fromEntries(Map.groupBy(pages.probes, ([key]) => key.split(' ')[0]!)),
+          unclear: [...pages.unclear], floating: [...pages.floating], moved: Object.fromEntries(pages.moved),
+          after: Object.fromEntries([...Map.groupBy(pages.moved, ([, place]) => place)].map(([place, images]) => [place, images.map(([id]) => plates.get(id)!.moved)])),
+        }),
+      ].join('\n')
+      if (data === last) break
+      last = data
+      layout?.free()
+      layout = typeset(data)
+      if (review(layout.marks) === false) return false
+      ;({ table, starts } = headersAndNumbers(book, layout.marks))
+    }
+    return true
   }
 
-  // Now that everything is in its place, the images are the only thing that's missing
-  const placed = await drawings.sharpen(layout!.marks, print ? PRINT_DPI : settings['screen-dpi'], print)
-  if (placed.length) {
+  // Most settings leave the text where it is. Then the same changes make it fit, and laying it out once is enough. If
+  // anything has moved after all, it's done from the start, so the result never depends on what the book was like before.
+  const text = JSON.stringify([SETTINGS.filter(({ reach }) => reach === 'global').map(({ key }) => settings[key]), texts])
+  const [cover, top] = [book.cover ? 2 : 0, shape.top]
+  const known = finished.get(text)
+  const sameImages = [...book.pictures].every(([name, { bytes }]) => bytes === (known?.pictures.get(name)?.bytes ?? bytes))
+  const before = sameImages ? known?.marks.map(mark => ({ ...mark, page: mark.page + cover - known.cover, y: mark.y + top - known.top })) : undefined
+  if (before) await sharpen(before)
+  const fits = before && repeat(known!.pages, headersAndNumbers(book, before), marks => isSameText(marks, before, texts))
+  const pages = fits ? known!.pages : createPages(shape, settings['page-bottoms'])
+  if (!fits) repeat(pages, { table: [], starts: new Map() }, pages.review)
+  finished.delete(text)
+  finished.set(text, { pages, marks: layout!.marks, pictures: book.pictures, cover, top })
+  if (finished.size > MOST_FINISHED) finished.delete(finished.keys().next().value!)
+
+  // Now that everything is in its place, the images are the only thing that can be missing
+  const { placed, changed } = await sharpen(layout!.marks)
+  if (changed) {
     layout!.free()
     layout = typeset(last)
   }
+  const { table, starts } = headersAndNumbers(book, layout!.marks)
   const pdf = layout!.pdf()
   layout!.free()
   return {
@@ -136,8 +160,34 @@ async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean)
   }
 }
 
-/** What goes at the top and bottom of every page. */
-function headersAndNumbers({ settings, sections, contents, cover }: Book, marks: Mark[]): { table: (PageInfo | null)[], starts: Map<string, number> } {
+/**
+ * Whether every part of the book looks the same from its first page on, going by what pages.ts looks at. How far down
+ * something is only matters if there are more pages. For images on whole pages, it's which side they're on instead.
+ */
+function isSameText(marks: Mark[], before: Mark[], texts: Record<string, string>): boolean {
+  const [now, then] = [marks, before].map(marks => {
+    let text = ''
+    return Map.groupBy(marks, ({ kind, data }) => text = kind === 'section' ? textFile(data as string) : kind === 'before' ? '' : text)
+  })
+  return Object.keys(texts).every(text => {
+    // Not the lines, as they are where their paragraphs are
+    const [ours, theirs] = [now, then].map(parts => parts!.get(text)!.filter(({ kind }) => ['section', 'from', 'to', 'edge', 'break', 'blank', 'picture', 'plate', 'own-page', 'note', 'stop'].includes(kind))) as [Mark[], Mark[]]
+    const [start, was] = [ours[0]!.page, theirs[0]!.page]
+    const long = ours.some(({ page }) => page > start)
+    return ours.length === theirs.length && ours.every(({ kind, data, page, y }, i) => {
+      const other = theirs[i]!
+      return kind === other.kind && data === other.data && page - start === other.page - was
+        && (['plate', 'own-page'].includes(kind) ? page % 2 === other.page % 2 : !long || Math.abs(y - other.y) < 0.01)
+    })
+  })
+}
+
+const textFile = (id: string) => `/text/${id}.typ`
+
+/** What's at the top and bottom of every page, and on which one each section starts. */
+interface Running { table: (PageInfo | null)[], starts: Map<string, number> }
+
+function headersAndNumbers({ settings, sections, contents, cover }: Book, marks: Mark[]): Running {
   const starts = new Map(marks.filter(({ kind }) => kind === 'section').map(({ data, page }) => [data as string, page]))
   const byId = new Map(sections.map(section => [section.id, section]))
   const first = sections.find(({ kind }) => isStory(kind))
@@ -145,7 +195,7 @@ function headersAndNumbers({ settings, sections, contents, cover }: Book, marks:
   const mainStart = first ? starts.get(first.id)! : Infinity
   const backStart = Math.min(...[...sections.slice(mainEnd + 1).map(({ id }) => id), ...contents !== undefined && contents > mainEnd ? ['contents'] : []].map(id => starts.get(id)!))
   /** Pages with something on them, other than an image that runs to the edges. */
-  const written = new Set(marks.filter(({ kind }) => ['line', 'section', 'break', 'picture', settings['image-headers'] ? 'frame' : ''].includes(kind)).map(({ page }) => page))
+  const written = new Set(marks.filter(({ kind }) => ['section', 'line', 'from', 'to', 'entry', 'break', 'picture', settings['image-headers'] ? 'frame' : ''].includes(kind)).map(({ page }) => page))
   const inOrder = [...starts].sort((a, b) => a[1] - b[1])
   /** Pages with an image before the title of a chapter. They're part of it already, and like the page with the title they have no header. */
   const before = new Map(marks.filter(({ kind }) => kind === 'before').map(({ data, page }) => [page, data as string]))
@@ -214,39 +264,49 @@ export function measurePage(settings: Settings, bleed: number, marks: boolean) {
   }
 }
 
-/** Everything the template needs to know, apart from the text. */
+/**
+ * Everything the template needs to know, apart from the text, as Typst code. Typst lays out again whatever uses a
+ * variable that has changed, so each of these only has what's used together. `s` is for what matters to all of the text.
+ */
 export function describe(book: Book, page: PageShape, now: Date, print: boolean) {
   const { settings, sections, pictures, fonts } = book
   const [lang, region] = settings.language.split('-')
   const size = (key: 'chapter-title-size' | 'chapter-number-size' | 'scene-break-size') => toPoints(settings[key], page.size)!
   const smallCaps = (family: string) => fonts.find(font => font.family === family)?.smallCaps ?? !['Crimson Text', 'Libre Baskerville'].includes(builtIn(family)!.family)
   const titleFont = settings['chapter-font'] || settings.font
-  const numberLine = settings['chapter-number'] !== 'none' && settings['chapter-number-position'] === 'above' && sections.some(({ number }) => number !== undefined)
-  const titled = sections.some(({ kind, title }) => kind !== 'chapter' || title.length)
   const breakImage = [...pictures].find(([, { path }]) => path === settings['scene-break'])
+  const blank = ['blank', 'none'].includes(settings['scene-break'])
   const [numberEdge, numberSide] = settings['page-numbers'].split('-')
-  return {
-    print, title: print ? null : settings.title, author: print ? [] : settings.author, description: print ? null : book.blurb.text || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()],
-    size: page.size, step: page.step, lines: page.lines, 'text-width': page.textWidth, 'page-width': page.width, 'page-height': page.height,
-    cut: page.cut, slug: page.slug, 'spine-slug': page.spineSlug, 'crop-marks': page.marks,
-    inside: page.inside, outside: page.outside, top: page.top, bottom: page.bottom, 'header-distance': page.headerDistance, 'footer-distance': page.footerDistance,
-    'paragraph-gap': settings['paragraph-spacing'], indent: toPoints(settings['paragraph-indent'], page.size)!,
-    font: settings.font, lang, region: /^[A-Z]{2}$/.test(region ?? '') ? region : null, 'small-caps': smallCaps(settings.font),
-    justify: settings.justify, hyphenate: settings.hyphenate, ligatures: settings.ligatures, overhang: settings['hanging-punctuation'],
-    'number-type': settings['old-style-numbers'] ? 'old-style' : 'lining', 'keep-lines': settings['avoid-single-lines'],
-    'title-font': titleFont, 'title-small-caps': smallCaps(titleFont), 'title-size': size('chapter-title-size'), 'title-style': settings['chapter-title-style'], 'title-align': settings['chapter-align'],
-    'number-size': size('chapter-number-size'), 'number-line': numberLine, 'number-beside': settings['chapter-number-position'] === 'beside', dashes: settings['chapter-number-dashes'],
-    beside: /^chapter/i.test(settings['chapter-number']) ? ': ' : '\u2003',
-    'space-above': Math.min(settings['chapter-space-above'], page.lines / 2), 'space-below': Math.min(settings['chapter-space-below'], page.lines / 3),
-    opener: (numberLine ? size('chapter-number-size') : 0) + (titled ? size('chapter-title-size') * (numberLine ? 2 : 1) : 0),
-    'drop-lines': settings['drop-cap-lines'], 'drop-font': settings['drop-cap-font'] || settings.font, 'opening-line': settings['opening-line-small-caps'],
-    'break-kind': breakImage ? 'image' : settings['scene-break'] === 'line' ? 'line' : 'text',
-    'break-text': ['blank', 'none', 'line'].includes(settings['scene-break']) ? '*' : settings['scene-break'], 'break-image': breakImage ? `/images/${breakImage[0]}` : null, 'break-size': size('scene-break-size'),
-    'header-align': settings['header-align'], 'header-style': settings['header-style'], 'running-size': page.running,
-    'number-edge': numberEdge === 'top' ? 'header' : numberEdge === 'bottom' ? 'footer' : 'none', 'number-side': numberSide ?? 'center',
-    'copyright-at-top': settings['copyright-position'] === 'top', dots: settings['contents-dots'], 'numbered-contents': settings['chapter-number'] !== 'none' && sections.some(({ number, title }) => number !== undefined && title.length),
+  const variables = {
+    s: {
+      print, size: page.size, step: page.step, lines: page.lines, 'text-width': page.textWidth, 'page-width': page.width, 'page-height': page.height,
+      cut: page.cut, slug: page.slug, 'spine-slug': page.spineSlug, 'crop-marks': page.marks, inside: page.inside, outside: page.outside, top: page.top, bottom: page.bottom,
+      'paragraph-gap': settings['paragraph-spacing'], indent: toPoints(settings['paragraph-indent'], page.size)!,
+      font: settings.font, lang, region: /^[A-Z]{2}$/.test(region ?? '') ? region : null, 'small-caps': smallCaps(settings.font),
+      justify: settings.justify, hyphenate: settings.hyphenate, ligatures: settings.ligatures, overhang: settings['hanging-punctuation'],
+      'number-type': settings['old-style-numbers'] ? 'old-style' : 'lining', 'keep-lines': settings['avoid-single-lines'],
+    },
+    titles: {
+      font: titleFont, 'small-caps': smallCaps(titleFont), size: size('chapter-title-size'), style: settings['chapter-title-style'], align: settings['chapter-align'],
+      'number-size': size('chapter-number-size'), beside: settings['chapter-number-position'] === 'beside', joint: /^chapter/i.test(settings['chapter-number']) ? ': ' : '\u2003', dashes: settings['chapter-number-dashes'],
+      'space-above': Math.min(settings['chapter-space-above'], Math.floor(page.lines / 2)), 'space-below': Math.min(settings['chapter-space-below'], Math.floor(page.lines / 3)),
+    },
+    'drop-caps': { lines: settings['drop-cap-lines'], font: settings['drop-cap-font'] || settings.font, 'opening-line': settings['opening-line-small-caps'] },
+    breaks: {
+      kind: breakImage ? 'image' : settings['scene-break'] === 'line' ? 'line' : blank ? 'blank' : 'text', size: size('scene-break-size'),
+      text: blank || settings['scene-break'] === 'line' ? '*' : settings['scene-break'], image: breakImage ? `/images/${breakImage[0]}` : null,
+    },
+    headers: {
+      align: settings['header-align'], style: settings['header-style'], size: page.running, 'header-distance': page.headerDistance, 'footer-distance': page.footerDistance,
+      'number-edge': numberEdge === 'top' ? 'header' : numberEdge === 'bottom' ? 'footer' : 'none', 'number-side': numberSide ?? 'center',
+    },
+    'front-pages': { 'copyright-at-top': settings['copyright-position'] === 'top', dots: settings['contents-dots'], numbered: settings['chapter-number'] !== 'none' && sections.some(({ number, title }) => number !== undefined && title.length) },
+    details: { title: print ? null : settings.title, author: print ? [] : settings.author, description: print ? null : book.blurb.text || null, date: [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()] },
   }
+  return define(variables)
 }
+
+const define = (variables: Record<string, unknown>) => Object.entries(variables).map(([name, content]) => `#let ${name} = ${value(content)}`).join('\n')
 
 /** The name of a section in the reader's sidebar, and at the top of its pages. */
 export function sectionName({ kind, number, label: ownLabel, title, heading }: Section, settings: Settings): string {
@@ -265,13 +325,14 @@ function writeBook(book: Book) {
   const ids = new Set<string>()
   collectIds(sections, ids)
   const writer = createWriter({
-    pictures, ids, settings, breaks: !['blank', 'none'].includes(settings['scene-break']),
+    pictures, ids, settings,
     dropCap: settings['drop-caps'] ? settings['drop-cap-lines'] : 0, smallCaps: settings['opening-line-small-caps'] ? 'line' : settings['opening-small-caps'],
   })
   const words = (title: string) => title.split(/\s+/).filter(Boolean)
   const chaptersOn = settings['chapters-start-on']
   const side = chaptersOn === 'right' ? 'odd' : chaptersOn === 'left' ? 'even' : undefined
-  const code: string[] = ['#import "/template.typ": *', '#import "/data.typ": entries', '#show: book']
+  const code: string[] = ['#import "/template.typ": *', '#show: book']
+  const texts: Record<string, string> = {}
   const titles: { id: string, title: string, inside: boolean }[] = []
   const start = (to?: string) => code.push(`#pagebreak(weak: true${to ? `, to: "${to}"` : ''})`)
 
@@ -295,10 +356,11 @@ function writeBook(book: Book) {
 
   const parted = sections.some(({ kind }) => kind === 'part')
   sections.forEach((section, i) => {
-    const { id, kind, number, label: ownLabel, title, before, blocks, listed } = section
+    const { id, file, kind, number, label: ownLabel, title, before, blocks, listed } = section
     const quiet = isQuiet(kind)
     if (i === contentsAt) addContents()
     const to = i === mainStart || kind === 'part' ? 'odd' : kind === 'copyright' ? (i === 0 && settings['title-page'] ? 'even' : undefined) : quiet ? 'odd' : side
+    writer.start(id)
     for (const image of before) {
       const double = placementOf(image.c[0]) === 'double page'
       start(double || to === 'odd' ? 'even' : undefined)
@@ -311,11 +373,15 @@ function writeBook(book: Book) {
     const opening = quiet || !(title.length || label) ? 'none' : `(number: ${value(label)}, title: ${title.length ? writer.inlines(title) : 'none'}, words: ${value(words(plainText(title)))})`
     const story = kind === 'chapter' || kind === 'unnumbered'
     const earlier = writer.plates.size
-    const body = quiet ? `${kind === 'copyright' ? 'copyright-page' : 'quiet-page'}(${writer.nested(blocks, false)})` : kind === 'part' ? `aligned(center, {\n${writer.flow(blocks, { indent: false })}\n})` : writer.flow(blocks, { opening: story })
+    const lines = quiet ? [`${kind === 'copyright' ? 'copyright-page' : 'quiet-page'}(${writer.nested(blocks, false)})`]
+      : kind === 'part' ? [`aligned(center, {\n${writer.flow(blocks, { indent: false })}\n})`] : writer.statements(blocks, { opening: story })
+    // What the author wrote is in files of its own, as Typst only remembers how it laid something out while the code for it is the same
+    if (file) texts[textFile(id)] = ['import "/template.typ": *', ...lines].map(line => `#${line}`).join('\n')
+    const body = file ? `include ${value(textFile(id))}` : `{\n${lines.join('\n')}\n}`
     const plates = [...writer.plates].slice(earlier).map(([image, { own }]) => `${value(image)}: ${own}`)
     const inside = parted && i > mainStart && i <= mainEnd && kind !== 'part'
     if (listed && opening !== 'none') titles.push({ id, title: name, inside })
-    code.push(`#section(${value(id)}, name: ${value(name)}, level: ${inside ? 2 : 1}, listed: ${listed}, opening: ${opening}, plates: (${plates.join(', ') || ':'}), {\n${body}\n})`)
+    code.push(`#section(${value(id)}, name: ${value(name)}, level: ${inside ? 2 : 1}, listed: ${listed}, opening: ${opening}, plates: (${plates.join(', ') || ':'}), ${body})`)
   })
 
   if (contentsAt === sections.length) addContents()
@@ -329,7 +395,7 @@ function writeBook(book: Book) {
       title: (!section.label && plainText(section.title).trim()) || sectionName(section, settings),
       page: table[(starts.get(section.id) ?? 0) - 1]?.number ?? '',
     }))
-  return { main: code.join('\n'), contents, titles, plates: writer.plates }
+  return { main: code.join('\n'), texts, contents, titles, plates: writer.plates }
 }
 
 /** Ids of everything in the text that's a possible target of a link. */

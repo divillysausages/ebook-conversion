@@ -222,7 +222,7 @@ suite('The PDF', () => {
 
   test('has images at 150 DPI for screens and 300 for print, which don\'t move anything, and says which are too small', async () => {
     const widths = [1200, 800, 300, 100]
-    const contents = { '1.md': `# One\n\n${widths.map(width => `Text.\n\n![](${width}.png){width=2in}`).join('\n\n')}`, ...Object.fromEntries(widths.map(width => [`${width}.png`, drawPng(width, width / 2, (x, y) => [(x * y) % 256])])) }
+    const contents = { '1.md': `# Four Sizes\n\n${widths.map(width => `Text.\n\n![](${width}.png){width=2in}`).join('\n\n')}`, ...Object.fromEntries(widths.map(width => [`${width}.png`, drawPng(width, width / 2, (x, y) => [(x * y) % 256])])) }
     const make = async (yaml: string, print: boolean) => {
       const { pdf, notes } = await converter.pdf(await read(contents, yaml), NOW, print)
       const { pages, fonts } = await readPdf(pdf)
@@ -236,6 +236,15 @@ suite('The PDF', () => {
     assert.deepEqual([lighter.layout, print.layout], [screen.layout, screen.layout])
     assert.deepEqual([screen.notes, lighter.notes], [[], []])
     assert.deepEqual(print.notes, ['Images look their best in print from 300 DPI. At their size on the page, these have fewer: 300.png (150 DPI, should be 600 × 300 pixels), 100.png (50 DPI, should be 600 × 300 pixels).'])
+  })
+
+  test('has an image before a chapter at its own size, however much room there is on the page before it', async () => {
+    const widths = await Promise.all([2, 4, 8, 13].map(async count => {
+      const { pdf } = await converter.pdf(await read({ '1.md': `# 1\n\n${'I ran.\n\n'.repeat(count)}`, '2.md': '![](map.png)\n\n# 2\n\nThe end.', 'map.png': drawPng(300, 500, () => [120]) }), NOW)
+      const { left, right } = (await readPdf(pdf)).pages.flatMap(({ images }) => images)[0]!
+      return Math.round(right - left)
+    }))
+    assert.deepEqual(widths, widths.map(() => 144))
   })
 
   test('for print stays the same with bleed and crop marks around its pages', async () => {
@@ -356,7 +365,7 @@ suite('The PDF', () => {
       return { pages, words: pages.map(({ lines }) => lines.map(({ text }) => text)), epub: (await check(await converter.epub(book, NOW)))['EPUB/text/ch001.xhtml']! }
     }
     const plain = await make('text-area')
-    assert.deepEqual(plain.words.map(words => words.map(word => word.replace(/^\d+$/, 'number'))), [['My Book', 'number'], ['number']]) // The second one is before the title
+    assert.deepEqual(plain.words.map(words => words.map(word => word.replace(/^\d+$/, 'number'))), [['Alpha', 'number'], ['number']]) // The second one is before the title
     for (const { left, right, bottom, top, area } of plain.pages) {
       near(top, area.top, 'top')
       near(bottom, area.bottom, 'bottom')
@@ -403,6 +412,29 @@ suite('The PDF', () => {
       assert.deepEqual(outline.map(({ title, inside }) => `${inside ? '> ' : ''}${title}`), ['Contents', 'Part One', '> Chapter One: Alpha', '> Chapter Two: Beta', 'About Me'])
       for (const { title, page } of outline) assert.match(text(pages[page - 1]!), new RegExp(title.split(': ').at(-1)!, 'i'))
       assert.equal(outline[1]!.page, start)
+    }
+  })
+
+  test('has as many empty lines above and below a title as the author wants, whatever is in it', async () => {
+    const story = `${sentence.repeat(3)}\n\n${sentence.repeat(4)}\n\n`.repeat(5)
+    const numbers = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i + 1}.md`, `\n# ${i + 1}\n\n${'I ran. '.repeat(20 * i)}\n\n${story}`]))
+    const titles = { '1.md': `# Home\n\n${story}`, '2.md': `# A Quiet Morning by the Sea, and What Came After It\n\n${story}`, '3.md': `# Extraordinarily Uncharacteristically\n\n${story}`, 'epilogue.md': `# Epilogue\n\n${story}`, 'about.md': `# About the Author\n\n${story}` }
+    for (const [contents, yaml, above, below] of [
+      [numbers, 'chapter-number: 1', 6, 4], [numbers, 'chapter-number: 1\npage-bottoms: grid\nchapter-space-above: 3\nchapter-space-below: 7', 3, 7],
+      [titles, '', 6, 4], [titles, 'look: classic', 5, 3], [titles, 'chapter-number: none\nchapter-space-above: 0\nchapter-space-below: 1', 0, 1], [titles, 'look: modern\nchapter-number-position: beside', 3, 4],
+    ] as const) {
+      const { pdf, shape } = await converter.pdf(await read({ ...contents, 'copyright.md': '© 2026 Jane' }, `title-page: false\ncontents-page: false\n${yaml}`), NOW)
+      const { pages } = await readPdf(pdf)
+      const first = shape.lastBaseline - (shape.lines - 1) * shape.step
+      const lineOf = (down: number) => (down - first) / shape.step + 1
+      const openings = pages.filter(({ lines }) => lines[0] && lines[0].size > shape.size + 0.5)
+      assert.equal(openings.length, Object.keys(contents).length, yaml)
+      for (const { lines, height } of openings) {
+        const text = lines.findIndex(({ size, text }) => Math.abs(size - shape.size) < 0.01 && /[a-z]{3}/.test(text))
+        const [top, bottom, start] = [lines[0]!, lines[text - 1]!, lines[text]!]
+        near(72 * height - top.y - 0.8 * top.size, first - 0.8 * shape.size + above * shape.step, `space above "${top.text}" with ${yaml}`)
+        near(lineOf(72 * height - start.y) - 1 - Math.floor(lineOf(72 * height - bottom.y) + 0.2), below, `empty lines below "${bottom.text}" with ${yaml}`)
+      }
     }
   })
 
