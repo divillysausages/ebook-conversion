@@ -186,7 +186,8 @@ export const SETTINGS: Setting[] = [
 
   { key: 'chapter-number', group: 'Chapter openings', reach: 'local', label: 'Chapter number', type: 'choice', default: 'Chapter One', options: [['none', 'No number'], ['Chapter One', 'Chapter One'], ['Chapter 1', 'Chapter 1'], ['Chapter I', 'Chapter I'], ['One', 'One'], ['1', '1'], ['I', 'I']] },
   { key: 'chapter-number-position', group: 'Chapter openings', reach: 'global', label: 'Where the number goes', type: 'choice', default: 'above', options: [['above', 'On its own line, above the title'], ['beside', 'On the same line as the title']] },
-  { key: 'chapter-title-size', group: 'Chapter openings', reach: 'local', label: 'Title size', type: 'size', default: '26pt' },
+  { key: 'chapter-title-size', group: 'Chapter openings', reach: 'local', label: 'Title size', type: 'size', default: '26pt', half: true },
+  { key: 'chapter-number-size', group: 'Chapter openings', reach: 'local', label: 'Number size', type: 'size', default: '18pt', half: true },
   { key: 'chapter-title-style', group: 'Chapter openings', reach: 'local', label: 'Title style', type: 'choice', default: 'bold', options: [['regular', 'Regular'], ['bold', 'Bold'], ['italic', 'Italic'], ['small-caps', 'Small capitals'], ['capitals', 'Capitals']] },
   { key: 'chapter-space-above', group: 'Chapter openings', reach: 'global', label: 'Space above the title, in lines', type: 'number', default: 6, min: 0, max: 30, step: 1 },
   { key: 'chapter-space-below', group: 'Chapter openings', reach: 'global', label: 'Space below the title, in lines', type: 'number', default: 4, min: 0, max: 30, step: 1 },
@@ -197,7 +198,6 @@ export const SETTINGS: Setting[] = [
   { key: 'opening-small-caps', group: 'Chapter openings', reach: 'global', label: 'Opening words in small capitals', type: 'number', default: 0, min: 0, max: 12, step: 1, applies: settings => !settings['opening-line-small-caps'], help: 'How many words of the first line to set in small capitals. Some fonts don\'t have them.' },
   { key: 'chapter-font', group: 'Chapter openings', reach: 'global', label: 'Title font', type: 'font', default: '', more: true, help: 'Leave it empty to use the same font as the text.' },
   { key: 'chapter-align', group: 'Chapter openings', reach: 'local', label: 'Title position', type: 'choice', default: 'center', options: [['center', 'Centred'], ['left', 'Left'], ['right', 'Right']], more: true },
-  { key: 'chapter-number-size', group: 'Chapter openings', reach: 'local', label: 'Number size', type: 'size', default: '18pt', more: true },
   { key: 'chapter-number-dashes', group: 'Chapter openings', reach: 'local', label: 'Dashes around the number', type: 'toggle', default: true, more: true, help: '— Chapter One —' },
 
   { key: 'scene-break', group: 'Scene breaks', reach: 'local', label: 'Between scenes', type: 'break', default: '❧  ❧  ❧', options: [['❧  ❧  ❧', '❧  ❧  ❧'], ['❦', '❦'], ['*  *  *', '*  *  *'], ['•  •  •', '•  •  •'], ['~', '~'], ['line', 'A short line'], ['blank', 'Blank space']], help: 'Or any text you like, or an image from the book\'s folder.' },
