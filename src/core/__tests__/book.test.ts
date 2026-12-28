@@ -116,6 +116,22 @@ suite('Markdown', () => {
     assert.deepEqual(outline(book), ['chapter 1 The Start', 'chapter 2 The Long Road', 'chapter 3', 'chapter 4 Home'])
   })
 
+  test('a title that is only a number is the number of its chapter, so both formats leave it out if the author wants no numbers', async () => {
+    const contents = { '1.md': '# 1\n\nFirst.', '2.md': '# 2. The End\n\nSecond.', '3.md': 'Third.' }
+    for (const [style, headings, tops, list] of [
+      ['1', ['1', '2. The End', '3'], ['— 1 —', '— 2 —', '— 3 —'], ['1', '2. The End', '3']],
+      ['none', ['', 'The End', ''], ['First.', 'The End', 'Third.'], ['1', 'The End', '3']],
+    ] as const) {
+      const book = await read(contents, `chapter-number: "${style}"\ncontents-page: false\ndrop-caps: false`)
+      const epub = await check(await converter.epub(book, NOW))
+      const bare = (html: string) => html.replace(/<[^>]+>/g, '')
+      assert.deepEqual([1, 2, 3].map(n => /<h1(?![^>]*hidden)[^>]*>(.*?)<\/h1>/s.exec(epub[`EPUB/text/ch00${n}.xhtml`]!)?.[1] ?? '').map(bare), headings)
+      assert.deepEqual([...epub['EPUB/nav.xhtml']!.matchAll(/<a href="text\/ch[^>]*>(.*?)<\/a>/g)].map(([, name]) => bare(name!)), list)
+      const { pages } = await readPdf((await converter.pdf(book, NOW, true)).pdf)
+      assert.deepEqual(pages.slice(-3).map(({ lines }) => lines[0]!.text.trim()), tops)
+    }
+  })
+
   test('can be in any of the encodings that Windows programs write', async () => {
     const start = '# Café\n\n“Où ?”'
     const utf16 = new Uint8Array(Uint16Array.from(`\uFEFF${start}`, character => character.charCodeAt(0)).buffer)

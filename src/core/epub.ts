@@ -80,9 +80,9 @@ function heading({ id, kind, number, label: ownLabel, title, heading, listed }: 
   const quiet = kind === 'copyright' || kind === 'dedication' || kind === 'epigraph'
   const type = { copyright: 'copyright-page', dedication: 'dedication', epigraph: 'epigraph', part: 'part', chapter: 'chapter' }[kind as string]
     ?? TYPES.find(([pattern]) => pattern.test(plainText(title)))?.[1] ?? (kind === 'unnumbered' ? 'chapter' : undefined)
-  // Pandoc needs a heading at the start of every file. Without words of its own, it's there but not shown.
-  const classes = [quiet || !heading ? 'hidden' : 'opening', kind, ...listed && heading ? [] : ['unnumbered', 'unlisted']]
   const label = ownLabel ?? (number !== undefined && settings['chapter-number'] !== 'none' ? chapterNumber(number, settings['chapter-number'], settings.language) : '')
+  // Pandoc needs a heading at the start of every file. Without words of its own, or with only a number that the author doesn't want, it's there but not shown.
+  const classes = [quiet || !(title.length || label) ? 'hidden' : 'opening', kind, ...listed && heading ? [] : ['unnumbered', 'unlisted']]
   const span = (name: string, inside: Node[]): Node => ({ t: 'Span', c: [attributes('', [name]), inside] })
   const words = label
     ? [span('chapter-number', [text(label)]), ...title.length ? [span('separator', [text(ownLabel || /^chapter/i.test(settings['chapter-number']) ? ': ' : '. ')]), span('chapter-title', title)] : []]

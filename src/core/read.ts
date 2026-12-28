@@ -18,7 +18,7 @@ export interface Section {
   label?: string
   /** Without its number, so it can be empty. */
   title: Node[]
-  /** The title as the author wrote it, for when the numbers are turned off. */
+  /** The title as the author wrote it, or else from the name of the file. Lists of chapters need it if the number is all there is, and the numbers are turned off. */
   heading: string
   /** Full-page images that come before the title. */
   before: Node[]
