@@ -51,16 +51,21 @@ export function createDrawings(typst: Typst, images: Images, originals: Map<stri
     /** Something to draw that isn't one of the originals. */
     add: (path: string, drawing: Drawing) => drawings.set(path, drawing),
 
-    /** Gives every image the pixels for its size in this layout. Returns the ones that are made of pixels. */
-    async sharpen(marks: Mark[], dpi: number, print: boolean): Promise<Placed[]> {
+    /** Gives every image the pixels for its size in this layout. Returns the ones that are made of pixels, and whether they had others. */
+    async sharpen(marks: Mark[], dpi: number, print: boolean): Promise<{ placed: Placed[], changed: boolean }> {
       const placed = new Map<string, Placed>()
       for (const { kind, data } of marks) {
         if (kind !== 'image') continue
         const [path, width, height, ownSize] = data as [string, number, number, boolean]
         if (path in sizes && width > (placed.get(path)?.size[0] ?? 0)) placed.set(path, { ...originals.get(path)!, size: [width, height], ownSize })
       }
-      for (const [path, { bytes, size }] of placed) drawings.set(path, await images.fit(bytes, ...size, dpi, print))
-      return [...placed.values()]
+      let changed = false
+      for (const [path, { bytes, size }] of placed) {
+        const drawing = await images.fit(bytes, ...size, dpi, print)
+        changed ||= drawings.get(path)?.bytes !== drawing.bytes
+        drawings.set(path, drawing)
+      }
+      return { placed: [...placed.values()], changed }
     },
 
     /** An image can look fine until Typst reads all of it. These are the ones that it can't. */

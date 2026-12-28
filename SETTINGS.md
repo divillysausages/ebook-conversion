@@ -136,6 +136,7 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `chapter-number` | Chapter number. | `none` (no number), `Chapter One`, `Chapter 1`, `Chapter I`, `One`, `1`, `I` | `Chapter One` |
 | `chapter-number-position` | Where the number goes. | `above` (on its own line, above the title), `beside` (on the same line as the title) | `above` |
 | `chapter-title-size` | Title size. | A size, such as `11pt` | `26pt` |
+| `chapter-number-size` | Number size. | A size, such as `11pt` | `18pt` |
 | `chapter-title-style` | Title style. | `regular`, `bold`, `italic`, `small-caps` (small capitals), `capitals` | `bold` |
 | `chapter-space-above` | Space above the title, in lines. | 0 to 30 | `6` |
 | `chapter-space-below` | Space below the title, in lines. | 0 to 30 | `4` |
@@ -146,7 +147,6 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `opening-small-caps` | Opening words in small capitals. How many words of the first line to set in small capitals. Some fonts don't have them. | 0 to 12 | `0` |
 | `chapter-font` | Title font. Leave it empty to use the same font as the text. | The name of a font |  |
 | `chapter-align` | Title position. | `center` (centred), `left`, `right` | `center` |
-| `chapter-number-size` | Number size. | A size, such as `11pt` | `18pt` |
 | `chapter-number-dashes` | Dashes around the number. — Chapter One — | `true` or `false` | `true` |
 
 ## Scene breaks

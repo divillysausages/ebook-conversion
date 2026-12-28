@@ -18,8 +18,6 @@
   const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
   const images = $derived(SETTINGS.filter(({ group, key }) => group === 'Images' && (key !== 'image-captions' || studio.overview?.images.length)))
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
-  /** The files for print take about twice as long. */
-  const took = $derived(studio.took[studio.view] || 2 * studio.took.screens)
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
 
   function optionsFor({ key, type, options }: Setting): [string, string][] | undefined {
@@ -158,10 +156,10 @@
   </div>
 
   {#if studio.status}
-    <div class="busy" role="status">
+    <div class={['busy', { quick: studio.quick }]} role="status">
       <span class="spinner"></span>{studio.status}
       <!-- As far as it should be by now, going by how long the last change took. It slows down if this one takes longer. -->
-      {#if studio.outdated && took && !studio.saving}{#key `${studio.view} ${studio.changes}`}<span class="progress" style:animation-duration="{3 * took}ms"></span>{/key}{/if}
+      {#if studio.outdated && studio.took && !studio.saving}{#key `${studio.view} ${studio.changes}`}<span class="progress" style:animation-duration="{3 * studio.took}ms"></span>{/key}{/if}
     </div>
   {/if}
 
@@ -367,6 +365,11 @@
     z-index: 1;
   }
 
+  /* Most of these are done before anyone could read the message. It would only flash. */
+  .quick {
+    animation: appear 0.2s 0.3s backwards;
+  }
+
   .spinner {
     animation: spin 0.9s linear infinite;
     border: 4px solid var(--line);
@@ -384,6 +387,12 @@
     inset: auto 0 0;
     position: absolute;
     transform-origin: left;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
 
   @keyframes spin {

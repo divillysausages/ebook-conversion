@@ -65,7 +65,7 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const drawings = createDrawings(typst, images, originals)
   const edge = await images.leftEdge(front.bytes, ...dots([sheet[0] - 2 * (cut - bleed), height + 2 * bleed]), front.bleed[0] / (width + front.bleed[0] + front.bleed[1]))
   if (edge) drawings.add('/images/color', edge.color)
-  const text = back || !blurb.blocks.length ? null : createWriter({ pictures: new Map(), ids: new Set(), settings, breaks: true, dropCap: 0, smallCaps: 0 }).nested(blurb.blocks, false)
+  const text = back || !blurb.blocks.length ? null : createWriter({ pictures: new Map(), ids: new Set(), settings, dropCap: 0, smallCaps: 0 }).nested(blurb.blocks, false)
   const titled = pages >= FEWEST_PAGES
   const points = (length: number) => `${value(length)}pt`
   const main = [
@@ -74,11 +74,11 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
     `#set page(width: ${points(sheet[0])}, height: ${points(sheet[1])}, margin: ${points(cut - bleed)}, header: none, footer: none, foreground: ${settings['crop-marks'] ? `crop-marks(${points(cut)}, folds: (${folds.map(points).join(', ')}))` : 'none'})`,
     `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)})`,
   ].join('\n')
-  const data = `#let s = ${value(describe(book, measurePage(settings, 0, false), now, true))}\n#let (pages, tune, probes, floating, moved, after) = ((), (:), (:), (), (:), (:))`
+  const data = `${describe(book, measurePage(settings, 0, false), now, true)}\n#let (pages, tune, probes, unclear, floating, moved, after) = ((), (:), (:), (), (), (:), (:))\n#if breaks.kind == "blank" { breaks.kind = "text" }`
   const typeset = () => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
   try {
     const blank = typeset()
-    const placed = await drawings.sharpen(blank.marks, PRINT_DPI, true)
+    const { placed } = await drawings.sharpen(blank.marks, PRINT_DPI, true)
     const fits = (kind: string) => blank.marks.find(mark => mark.kind === kind)?.data
     blank.free()
     const layout = typeset()

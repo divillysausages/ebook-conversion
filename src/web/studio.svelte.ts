@@ -2,7 +2,7 @@
 import { CONTENTS_PAGE, defaultOrder, fileName, isIgnored, isQuiet, isStory, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
 import type { CoverShape } from '../core/cover.ts'
 import type { Pdf } from '../core/pdf.ts'
-import { complete, findBookFile, writeBookFile, type BookFile, type ChapterEntry, type Kind, type Placement, type SettingKey, type Settings } from '../core/settings.ts'
+import { complete, findBookFile, SETTINGS, writeBookFile, type BookFile, type ChapterEntry, type Kind, type Placement, type Setting, type SettingKey, type Settings } from '../core/settings.ts'
 import { createClient, Crash, type Client } from './client.ts'
 import type { Intake } from './intake.ts'
 import type { Overview } from './worker.ts'
@@ -37,6 +37,12 @@ interface Remarks { skipped: string[], notes: string[] }
 
 /** What was made for one of the views, and how many changes that had. */
 interface Version { changes: number, made: Made, /** About the pages, and about the cover for print. */ remarks: Remarks[] }
+
+/** How long it waits for more when something changes that takes a while, or that's being typed, in milliseconds. */
+const PAUSE = 300
+
+/** The views that a change shows in, and whether it can move all of the text. */
+const SHOWS: Record<Setting['reach'], (View | 'text')[]> = { global: ['screens', 'print', 'text'], local: ['screens', 'print'], print: ['print'], epub: [] }
 
 const DOWNLOADS = { epub: 'Making the e-book', pdf: 'Making the PDF', print: 'Making the PDF for print', cover: 'Making the cover for print' }
 
@@ -94,15 +100,23 @@ class Studio {
   error = $state('')
   /** Counts what the author changes, to know whether the pages have it all. */
   changes = $state(0)
-  current = $derived(this.#versions[this.view]?.changes === this.changes)
+  /** The last of them that shows in each view, and that can move all of the text. */
+  #last = $state.raw<Record<View | 'text', number>>({ screens: 0, print: 0, text: 0 })
+  current = $derived(this.#has(this.view))
   /** How many of them the worker knows about, or -1 if it has to read the book again anyway. */
   #read = -1
   /** When the wait for new pages started, or 0 if there's nothing to wait for. */
   #since = 0
-  /** How long it took from the last change until the pages had it, in milliseconds. */
-  took = $state.raw<Record<View, number>>({ screens: 0, print: 0 })
+  /** Whether what's not on the pages yet is only a small part of them. */
+  #small = $state(false)
+  /** How long it took from the last change until the pages had it, in milliseconds. Small ones are a lot faster. */
+  #times = $state.raw<Record<string, number>>({})
+  /** What to expect this time. The files for print take about twice as long. */
+  took = $derived(this.#times[`${this.view} ${this.#small}`] ?? 2 * (this.#times[`screens ${this.#small}`] ?? 0))
   /** Whether the pages on screen will be replaced in a moment. That starts with the change itself, so that it never looks as if nothing happens. */
   outdated = $derived(this.pdf !== undefined && !this.error && (!this.current || this.#drawn !== this.pdf))
+  /** Whether that's done before anyone could read a message about it. */
+  quick = $derived(this.outdated && this.#small)
   /** What it's doing, in words. */
   status = $derived(this.saving ? DOWNLOADS[this.saving] : this.busy || (!this.outdated ? '' : this.#drawn ? 'Updating the pages' : 'Laying out the pages'))
   notices = $state.raw<Notice[]>([])
@@ -152,6 +166,11 @@ class Studio {
   get found(): Partial<Settings> {
     const { title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back } = this.overview?.settings ?? {}
     return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back }).filter(([, value]) => value))
+  }
+
+  /** Whether the pages of a view have every change that shows in it, or that can move all of the text. */
+  #has(view: View, kind: View | 'text' = view): boolean {
+    return (this.#versions[view]?.changes ?? -1) >= this.#last[kind]
   }
 
   #sectionsOf = (file?: string) => file === undefined ? [] : this.overview?.sections.filter(section => section.file === file) ?? []
@@ -237,7 +256,7 @@ class Studio {
     if (!addition) saved.files = chapters
     saved.opened = Date.now()
     await this.#client.open(this.files!, this.#name)
-    this.changed(0)
+    this.changed('global', 0)
   }
 
   #create(folder: string): string {
@@ -297,7 +316,7 @@ class Studio {
     this.#versions = {}
     this.#read = -1
     this.#told = []
-    this.took = { screens: 0, print: 0 }
+    this.#times = {}
   }
 
   forget(id: string) {
@@ -315,7 +334,9 @@ class Studio {
     if (value === undefined || value === usual) delete settings[key]
     else Object.assign(settings, { [key]: value })
     if (key === 'page-bottoms') delete this.open!.guides // Whoever chooses the grid wants to see it
-    this.changed()
+    const { type, options, reach } = SETTINGS.find(setting => setting.key === key)!
+    const typed = type === 'long' || (type === 'text' && !options)
+    this.changed(reach, typed ? PAUSE : undefined)
   }
 
   /** Goes back to the look as it comes, but keeps what the book is called and who wrote it. */
@@ -370,18 +391,25 @@ class Studio {
   look(view: View) {
     this.view = view
     this.error = ''
-    this.#since = this.current ? 0 : performance.now()
+    this.#wait()
     void this.make()
   }
 
-  changed(delay = 600) {
+  changed(reach: Setting['reach'] = 'global', delay = reach === 'global' ? PAUSE : 0) {
     this.changes++
-    this.#since = performance.now()
+    this.#last = { ...this.#last, ...Object.fromEntries(SHOWS[reach].map(kind => [kind, this.changes])) }
+    this.#wait()
     this.#told = []
     this.error = ''
     this.#save()
     clearTimeout(this.#timer)
     this.#timer = window.setTimeout(() => void this.make(), delay)
+  }
+
+  /** From now on, the pages may be out of date. */
+  #wait() {
+    this.#small = this.#has(this.view, 'text')
+    this.#since = this.current ? 0 : performance.now()
   }
 
   #save() {
@@ -409,7 +437,7 @@ class Studio {
   make(view = this.view, wanted = () => this.view === view): Promise<void> {
     return this.#queue = this.#queue.then(async () => {
       this.#making = true
-      while (this.open && this.files && this.engines === 'ready' && !this.error && this.#versions[view]?.changes !== this.changes && wanted()) {
+      while (this.open && this.files && this.engines === 'ready' && !this.error && (this.#read !== this.changes || !this.#has(view)) && wanted()) {
         await this.#makeOnce(view, this.open).catch(error => this.#fail(error))
       }
       this.#making = false
@@ -419,8 +447,9 @@ class Studio {
 
   async #makeOnce(view: View, { id, book }: SavedBook) {
     const { changes } = this
+    const due = !this.#has(view)
     if (this.#read !== changes) {
-      this.busy = this.pdf ? 'Updating the pages' : 'Reading your book'
+      if (due) this.busy = this.pdf ? 'Updating the pages' : 'Reading your book'
       const overview = await this.#client.read($state.snapshot(book))
       if (this.#id !== id) return
       this.#read = changes
@@ -428,6 +457,7 @@ class Studio {
       Object.assign(this.open!, { title: overview.settings.title, author: overview.settings.author })
       this.#save()
     }
+    if (!due) return
     const print = view === 'print'
     this.busy = this.#versions[view] ? 'Updating the pages' : `Laying out the pages${print ? ' for print' : ''}`
     const { pdf, pages, bleed, start, cover, shape, outline, skipped, notes } = await this.#client.pdf(Date.now(), print)
@@ -443,7 +473,7 @@ class Studio {
   drew(made: Made) {
     if (this.#since && this.current && made === this.pdf) {
       // The first time takes longer, as it has to load the programs too
-      if (this.#drawn) this.took = { ...this.took, [this.view]: performance.now() - this.#since }
+      if (this.#drawn) this.#times = { ...this.#times, [`${this.view} ${this.#small}`]: performance.now() - this.#since }
       this.#since = 0
     }
     this.#drawn = made
@@ -460,7 +490,7 @@ class Studio {
 
   /** Clears an error that stopped the work, and tries again. */
   retry() {
-    this.changed(0)
+    this.changed('global', 0)
   }
 
   saveBookFile() {

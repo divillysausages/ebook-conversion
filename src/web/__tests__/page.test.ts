@@ -169,6 +169,17 @@ suite('The page', () => {
     assert.deepEqual([await page.locator('.outdated').count(), await old.isVisible()], [0, false])
   })
 
+  test('leaves the pages alone if a setting is only for print', async () => {
+    const old = (await page.locator('.page canvas').first().elementHandle())!
+    await page.locator('summary', { hasText: 'For print' }).click()
+    await page.getByLabel('Paper', { exact: true }).selectOption({ label: 'White' })
+    assert.equal(await page.locator('.busy, .outdated').count(), 0)
+    await save('Download PDF') // This waits until the pages are up to date
+    assert.ok(await old.isVisible())
+    await save('Download Cover for print')
+    await page.getByText(/^The spine is .* pages of white paper\./).waitFor()
+  })
+
   test('remembers the settings, but needs the folder again after a reload', async () => {
     await page.getByLabel('Margins and lines').check()
     await page.reload()
