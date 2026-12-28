@@ -15,9 +15,9 @@ export const KINDS: Record<Kind, string> = {
   back: 'Back matter',
 }
 
-export type Placement = 'in the text' | 'full page' | 'double page' | 'leave out'
+export type Placement = 'in the text' | 'text area' | 'full page' | 'double page' | 'leave out'
 
-export const PLACEMENTS: Placement[] = ['in the text', 'full page', 'double page', 'leave out']
+export const PLACEMENTS: Placement[] = ['in the text', 'text area', 'full page', 'double page', 'leave out']
 
 /** One line of the chapter list in book.yaml. Only `file` is required. */
 export interface ChapterEntry { file: string, title?: string, kind?: Kind, contents?: boolean }
@@ -100,9 +100,11 @@ export interface Settings {
   'contents-dots': boolean
 
   'image-captions': boolean
+  'image-headers': boolean
   'screen-dpi': number
 
   'bleed': string
+  'cover-image-bleed': string
   'crop-marks': boolean
   'paper': string
   'spine-width': string
@@ -216,13 +218,15 @@ export const SETTINGS: Setting[] = [
   { key: 'contents-dots', group: 'Title, copyright and contents pages', label: 'Dots before the page numbers', type: 'toggle', default: false, more: true },
   { key: 'contents-title', group: 'Title, copyright and contents pages', label: 'Heading', type: 'text', default: '', more: true, help: 'Leave it empty for "Contents", in the book\'s language.' },
 
-  { key: 'image-captions', group: 'Images', label: 'Show captions', type: 'toggle', default: false, help: 'Prints each image\'s description under it.' },
+  { key: 'image-captions', group: 'Images', label: 'Show captions', type: 'toggle', default: false, help: 'Prints each image\'s description under it. That\'s for images in the text or inside the margins, as there\'s no room for it under one that runs to the edges.' },
+  { key: 'image-headers', group: 'Images', label: 'Headers and page numbers around images', type: 'toggle', default: true, more: true, help: 'For images that fill the space inside the margins. Pages with an image that runs to the edges never have them.' },
   { key: 'screen-dpi', group: 'Images', label: 'Sharpness in the PDF for screens, in DPI', type: 'number', default: 150, min: 72, max: 300, step: 1, more: true, help: 'Large images are made smaller, so that the file stays light. The PDF for print always has 300.' },
 
   { key: 'paper', group: 'For print', label: 'Paper', type: 'choice', default: 'cream', options: [['cream', 'Cream'], ['white', 'White'], ['premium-color', 'Premium colour']], help: 'Decides how wide the spine is, along with the number of pages.' },
   { key: 'spine-width', group: 'For print', label: 'Width of the spine', type: 'length', default: 'auto', help: '"auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website.' },
   { key: 'back-cover', group: 'For print', label: 'Image for the back cover', type: 'image', default: '', help: 'There\'s no need to set this if it\'s named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode.' },
   { key: 'bleed', group: 'For print', label: 'Bleed', type: 'length', default: 'auto', help: '"auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it.' },
+  { key: 'cover-image-bleed', group: 'For print', label: 'Bleed in the cover images', type: 'length', default: 'auto', help: 'How much to cut off at the edges of these images. "auto" goes by their shape: nothing, unless that\'s the shape of the page with bleed around it. Without any, their edges are mirrored into the bleed.' },
   { key: 'crop-marks', group: 'For print', label: 'Crop marks', type: 'toggle', default: false, help: 'Amazon refuses files with them, but other printers may ask for them.' },
 ]
 

@@ -29,7 +29,7 @@ const NOVEL = {
   'chapters/10-the-five-orange-pips.md': '# The Five Orange Pips\n\nWhen I glance over my notes and records of the Sherlock Holmes cases between the years ’82 and ’90, I am faced by so many which present strange and interesting features that it is no easy matter to know which to choose and which to leave.',
   'back/about-the-author.md': '# About the Author\n\nSir Arthur Conan Doyle was born on the 22nd of May 1859.',
 }
-const NAMES = ['Dedication', 'The Red-Headed League', 'A Case of Identity', 'The Five Orange Pips', 'About the Author']
+const NAMES = ['Dedication', 'Contents', 'The Red-Headed League', 'A Case of Identity', 'The Five Orange Pips', 'About the Author']
 
 let server: PreviewServer
 let browser: BrowserContext
@@ -66,7 +66,10 @@ const click = (name: string) => page.getByRole('button', { name, exact: true }).
 const chooseFolder = (path: string) => page.locator('input[webkitdirectory]').setInputFiles(path)
 const chooseFiles = (...files: { name: string, bytes: Uint8Array | string }[]) => page.locator('input[multiple]:not([webkitdirectory])').setInputFiles(files.map(({ name, bytes }) => ({ name, mimeType: '', buffer: Buffer.from(bytes) })))
 /** Back to the start page, wherever the last test ended. */
-const home = async () => await page.locator('.editor').count() ? click('All books') : undefined
+const home = async () => {
+  if (await page.locator('.editor').count()) await click('All books')
+  await page.locator('.editor').waitFor({ state: 'detached' }) // It takes the browser a moment to go back
+}
 const title = () => page.getByLabel('Title', { exact: true })
 /** The message is there from the moment that something changes. */
 const pagesReady = () => page.waitForFunction(() => !document.querySelector('.busy') && document.querySelector('.page canvas'), undefined, { timeout: 40_000 })
@@ -75,6 +78,10 @@ const save = async (name: string): Promise<{ name: string, bytes: Uint8Array }> 
   return { name: download.suggestedFilename(), bytes: new Uint8Array(readFileSync(await download.path())) }
 }
 const chapters = () => page.locator('ol .name .title').allTextContents()
+const move = (name: string) => page.getByRole('button', { name: new RegExp(`^Move ${name}`) })
+/** What the PDF on screen has, in its order. */
+const goTo = () => page.getByLabel('Go to', { exact: true })
+const inPdf = async () => (await goTo().locator('option:enabled').allTextContents()).map(label => label.replace(/^.*: /, ''))
 const contents = (epub: Uint8Array) => [...strFromU8(unzipSync(epub)['EPUB/nav.xhtml']!).matchAll(/<a href="text[^>]*>(.*?)<\/a>/gs)].map(([, label]) => label!.replace(/<[^>]+>/g, ''))
 
 suite('The page', () => {
@@ -112,7 +119,7 @@ suite('The page', () => {
     assert.deepEqual(await chapters(), NAMES)
     await title().fill('Three Cases')
     await page.getByLabel('Author', { exact: true }).fill('John Watson')
-    await page.getByRole('button', { name: /^Move The Five Orange Pips/ }).press('ArrowUp')
+    await move('The Five Orange Pips').press('ArrowUp')
     await pagesReady()
     const { name, bytes } = await save('Download EPUB')
     assert.equal(name, 'Three Cases.epub')
@@ -120,16 +127,37 @@ suite('The page', () => {
     assert.match(strFromU8(unzipSync(bytes)['EPUB/content.opf']!), /<dc:creator[^>]*>John Watson</)
   })
 
-  test('chapters can be dragged into place', async () => {
-    const grip = await page.getByRole('button', { name: /^Move The Five Orange Pips/ }).boundingBox()
-    const target = await page.getByRole('button', { name: /^Move A Case of Identity/ }).boundingBox()
+  const drag = async (name: string, to: string) => {
+    const [grip, target] = [await move(name).boundingBox(), await move(to).boundingBox()]
     await page.mouse.move(grip!.x + 5, grip!.y + 10)
     await page.mouse.down()
     await page.mouse.move(target!.x + 5, target!.y + 14, { steps: 5 })
     await page.waitForTimeout(100)
     await page.mouse.up()
+  }
+
+  test('chapters can be dragged into place', async () => {
+    await drag('The Five Orange Pips', 'A Case of Identity')
     assert.deepEqual(await chapters(), NAMES)
     await pagesReady()
+  })
+
+  test('so can the contents page, which stays where it is when something else moves', async () => {
+    const story = NAMES.slice(2, -1)
+    const check = async (...names: string[]) => {
+      assert.deepEqual(await chapters(), names)
+      await pagesReady()
+      assert.deepEqual(await chapters(), names)
+      assert.deepEqual(await inPdf(), ['Cover', ...names.filter(name => name !== 'Dedication')])
+    }
+    await drag('About the Author', 'The Red-Headed League')
+    await check('Dedication', 'Contents', 'About the Author', ...story)
+    await drag('About the Author', 'Dedication')
+    await check('About the Author', 'Dedication', 'Contents', ...story)
+    await drag('Contents', 'About the Author')
+    await check('Contents', 'About the Author', 'Dedication', ...story)
+    await click('Go back to the order of the file names')
+    await check(...NAMES)
   })
 
   test('says at once that it\'s updating the pages, until the new ones are there', async () => {
@@ -163,7 +191,7 @@ suite('The page', () => {
     await chooseFolder(folder)
     await pagesReady()
     assert.equal(await title().inputValue(), 'From the File')
-    assert.deepEqual(await chapters(), ['A Case of Identity', 'The Red-Headed League'])
+    assert.deepEqual(await chapters(), ['Contents', 'A Case of Identity', 'The Red-Headed League'])
     await page.getByText('Left out of the book').waitFor()
     await click('Go back to mine')
     assert.equal(await title().inputValue(), 'Three Cases')
@@ -171,7 +199,7 @@ suite('The page', () => {
   })
 
   test('keeps working without a connection', async () => {
-    const entry = page.getByLabel('Go to', { exact: true }).locator('option', { hasText: 'A Case of Identity' })
+    const entry = goTo().locator('option', { hasText: 'A Case of Identity' })
     await browser.setOffline(true)
     await page.locator('ol .name', { hasText: 'A Case of Identity' }).click()
     await click('Leave out')
@@ -220,7 +248,7 @@ suite('The page', () => {
     await page.getByText('Some images were skipped').waitFor({ state: 'hidden' })
     await pagesReady()
     assert.equal(await title().inputValue(), 'My Book')
-    assert.deepEqual(await chapters(), ['Morning', 'Evening'])
+    assert.deepEqual(await chapters(), ['Contents', 'Morning', 'Evening'])
   })
 
   test('says what to do with files it cannot read', async () => {
@@ -269,6 +297,41 @@ suite('The page', () => {
     await page.getByLabel('Go to page', { exact: true }).fill('1')
     await page.locator('.page.blank').waitFor()
     check(await drawn(), 1600 / 2560, 0) // The cover
+  })
+
+  test('shows the files for print too: the whole cover first, and everything that gets cut off', async () => {
+    const view = async (name: string) => {
+      await page.getByRole('radio', { name, exact: true }).check()
+      await pagesReady()
+    }
+    const where = async () => [await page.locator('.spread').getAttribute('aria-label'), (await page.locator('.bar span').innerText()).replace(/\d+$/, 'last')]
+    const cut = page.getByText('Cut off by the printer')
+    const outside = async () => [await page.locator('.page .outside').count(), await cut.count()]
+    assert.deepEqual([await where(), await outside()], [['Page 1', '1 of last'], [0, 0]])
+
+    // The settings for print make no difference to what's on screen now, so they say how to change that
+    await page.locator('summary', { hasText: 'For print' }).click()
+    await click('Show them for print')
+    await pagesReady()
+    assert.ok(await page.getByRole('radio', { name: 'For print', exact: true }).isChecked())
+    assert.deepEqual([await where(), await outside()], [['The back, the spine and the front of the cover', 'Cover, then 1–last'], [1, 1]])
+    const sheet = (await page.locator('.page').boundingBox())!
+    const { bytes } = await save('Download Cover for print')
+    const [, width, height] = /MediaBox ?\[0 0 ([\d.]+) ([\d.]+)/.exec(Buffer.from(bytes).toString('latin1'))!
+    assert.ok(Math.abs(sheet.width / sheet.height - Number(width) / Number(height)) < 0.005, JSON.stringify([sheet, width, height]))
+    assert.deepEqual((await inPdf()).slice(0, 2), ['Cover', 'Contents'])
+
+    // No image runs to the edge of these pages, so they only have something to cut off if there are crop marks
+    await goTo().selectOption({ index: 3 })
+    await page.locator('.page').nth(1).waitFor()
+    const [spread] = await where()
+    assert.deepEqual(await outside(), [0, 0])
+    await page.getByLabel('Crop marks', { exact: true }).check()
+    await pagesReady()
+    assert.deepEqual([(await where())[0], await outside()], [spread, [2, 1]])
+
+    await view('For screens') // Which has the cover and an empty page before these
+    assert.deepEqual([(await where())[0], await outside()], [spread!.replace(/\d+/g, page => String(Number(page) + 2)), [0, 0]])
   })
 
   test('has the settings of the drop cap next to each other, and turns off what makes no difference', async () => {

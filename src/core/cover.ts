@@ -1,8 +1,8 @@
 // Makes the cover for print: the back, the spine and the front in one piece, which the printer puts around the book.
-import { createDrawings, dots, PRINT_DPI, tooSmall, type Original } from './drawings.ts'
+import { createDrawings, dots, PRINT_DPI, tooSmall, type Original, type Placed } from './drawings.ts'
 import type { Images } from './images.ts'
 import { DAMAGED, describe, measurePage, missingCharacters, withMarks } from './pdf.ts'
-import type { Book } from './read.ts'
+import type { Book, CoverImage } from './read.ts'
 import { pageSize, toPoints } from './settings.ts'
 import { TEMPLATE } from './template.ts'
 import { createWriter, typst as value } from './typst-writer.ts'
@@ -14,8 +14,21 @@ export interface Cover {
   /** Of the whole sheet, and of the spine alone, for people to compare with what their printer says. */
   size: string
   spine: string
+  shape: CoverShape
   skipped: string[]
   notes: string[]
+}
+
+/** Where everything is on the sheet, in points from its top left corner. */
+export interface CoverShape {
+  width: number
+  height: number
+  /** How far the edges of the sheet are from where it's cut. */
+  cut: number
+  /** At the left and the right of the spine. */
+  folds: [number, number]
+  /** Where the printer puts it. */
+  barcode: { x: number, y: number, width: number, height: number }
 }
 
 /** How thick a page is, in inches. These are Amazon's numbers. */
@@ -36,13 +49,21 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const spine = toPoints(settings['spine-width']) ?? estimate
   const cut = settings['crop-marks'] ? withMarks(bleed) : bleed
   const sheet = [2 * width + spine + 2 * cut, height + 2 * cut] as const
-  const about = { size: `${inches(sheet[0])} × ${inches(sheet[1])}in`, spine: length(spine) }
-  if (!front) return { ...about, skipped: ['The cover for print: it needs an image for the front. Put one called cover.jpg or cover.png in the book\'s folder.'], notes: [] }
+  const folds: CoverShape['folds'] = [cut + width, cut + width + spine]
+  const barcode = { width: 144, height: 86.4 }
+  const about = {
+    size: `${inches(sheet[0])} × ${inches(sheet[1])}in`, spine: length(spine),
+    shape: { width: sheet[0], height: sheet[1], cut, folds, barcode: { ...barcode, x: folds[0] - 18 - barcode.width, y: sheet[1] - cut - 18 - barcode.height } },
+  }
+  if (!front) return { ...about, skipped: [], notes: ['There\'s no cover for print, as it needs an image for the front. Put one called cover.jpg or cover.png in the book\'s folder.'] }
 
-  const originals = new Map<string, Original>([[`/images/${front.name}`, { path: settings.cover, bytes: front.bytes }]])
-  if (back) originals.set(`/images/${back.name}`, { path: settings['back-cover'], bytes: back.bytes })
+  const original = (image: CoverImage, path: string): [string, Original & { room: Placed['size'] }] => {
+    const [left, right, ends] = image.bleed
+    return [`/images/${image.name}`, { path, bytes: image.bytes, room: [width + left + right, height + 2 * ends] }]
+  }
+  const originals = new Map([original(front, settings.cover), ...back ? [original(back, settings['back-cover'])] : []])
   const drawings = createDrawings(typst, images, originals)
-  const edge = await images.leftEdge(front.bytes, ...dots([sheet[0] - 2 * (cut - bleed), height + 2 * bleed]))
+  const edge = await images.leftEdge(front.bytes, ...dots([sheet[0] - 2 * (cut - bleed), height + 2 * bleed]), front.bleed[0] / (width + front.bleed[0] + front.bleed[1]))
   if (edge) drawings.add('/images/color', edge.color)
   const text = back || !blurb.blocks.length ? null : createWriter({ pictures: new Map(), ids: new Set(), settings, breaks: true, dropCap: 0, smallCaps: 0 }).nested(blurb.blocks, false)
   const titled = pages >= FEWEST_PAGES
@@ -50,10 +71,10 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const main = [
     '#import "/template.typ": *',
     '#show: book',
-    `#set page(width: ${points(sheet[0])}, height: ${points(sheet[1])}, margin: ${points(cut - bleed)}, header: none, footer: none, foreground: ${settings['crop-marks'] ? `crop-marks(${points(cut)}, folds: (${points(cut + width)}, ${points(cut + width + spine)}))` : 'none'})`,
-    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, "/images/${front.name}", ${value(back ? `/images/${back.name}` : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)})`,
+    `#set page(width: ${points(sheet[0])}, height: ${points(sheet[1])}, margin: ${points(cut - bleed)}, header: none, footer: none, foreground: ${settings['crop-marks'] ? `crop-marks(${points(cut)}, folds: (${folds.map(points).join(', ')}))` : 'none'})`,
+    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)})`,
   ].join('\n')
-  const data = `#let s = ${value(describe(book, measurePage(settings, 0, false), now, true))}\n#let (pages, tune, probes, floating, moved, after) = ((), (:), (:), (), (), (:))`
+  const data = `#let s = ${value(describe(book, measurePage(settings, 0, false), now, true))}\n#let (pages, tune, probes, floating, moved, after) = ((), (:), (:), (), (:), (:))`
   const typeset = () => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
   try {
     const blank = typeset()
@@ -70,11 +91,14 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
     if (!fits('spine')) notes.push(`There's no title on the spine, as ${titled ? 'it\'s too narrow' : `Amazon only allows that from ${FEWEST_PAGES} pages`}.`)
     if (!back && !text) notes.push('The back of the cover is empty, as the book has no description.')
     if (fits('blurb') === false) notes.push('The description is too long for the back of the cover, and runs into the space for the barcode.')
-    for (const { path, size } of placed) {
-      const lost = Math.round((1 - width * height / (size[0] * size[1])) * 100)
-      if (lost > 2) notes.push(`${path} has another shape than the page, so ${lost}% of it is cut off. It would fit at ${dots([width, height]).join(' × ')} pixels.`)
+    for (const [path, { bleed: [left, right, ends] }] of [[settings.cover, front], ...back ? [[settings['back-cover'], back] as const] : []] as const) {
+      if (ends && settings['cover-image-bleed'] === 'auto') notes.push(`${path} has the shape of the page with ${length(ends)} of bleed ${left && right ? 'around it' : 'on three sides'}, so that's cut off. If it has no bleed, set "Bleed in the cover images" to 0.`)
     }
-    return { pdf, ...about, skipped: [], notes: [...notes, ...tooSmall(placed, [width, height])] }
+    for (const { path, size, room } of placed) {
+      const lost = Math.round((1 - room![0] * room![1] / (size[0] * size[1])) * 100)
+      if (lost > 2) notes.push(`${path} has another shape than the page, so ${lost}% of it is cut off. It would fit at ${dots([width, height]).join(' × ')} pixels, or ${dots([width + 2 * bleed, height + 2 * bleed]).join(' × ')} with bleed.`)
+    }
+    return { pdf, ...about, skipped: [], notes: [...notes, ...tooSmall(placed)] }
   } catch (error) {
     const broken = error instanceof TypstError ? drawings.broken() : []
     if (!broken.length) throw error

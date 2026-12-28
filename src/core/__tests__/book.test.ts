@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
 import { EpubCheck } from '@likecoin/epubcheck-ts'
-import { strFromU8, strToU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { host } from '../../cli/host.ts'
 import { plainText } from '../ast.ts'
 import { fileName, withoutRoot, type Files } from '../files.ts'
 import { createConverter } from '../index.ts'
 import type { Book } from '../read.ts'
-import { findBookFile, LOOKS, readBookFile, SETTINGS, type BookFile } from '../settings.ts'
+import { findBookFile, LOOKS, PLACEMENTS, readBookFile, SETTINGS, type BookFile } from '../settings.ts'
+import { replaceInZip } from '../zip.ts'
 import { readPdf } from './pdf.ts'
 import { drawPng, png } from './png.ts'
 import { heading, pageBreak, paragraph, picture, table, word } from './word.ts'
@@ -275,6 +276,30 @@ suite('The PDF', () => {
     assert.deepEqual(pages.map(text).filter(Boolean).slice(1), ['For Tom.', 'Contents|Chapter One 1|Chapter Two 2', '— Chapter One —|See the map, or the end.1|1A note.|1', '— Chapter Two —|The end.|2'])
   })
 
+  test('has its contents page where the chapter list puts it', async () => {
+    const contents = { 'dedication.md': 'For Tom.', 'about-the-author.md': '# About Jane\n\nShe writes.', '1.md': '# Alpha\n\nText.', '2.md': '![](map.png){.full-page}\n\n# Beta\n\nText.', 'map.png': png }
+    const make = async (list: string, yaml = '') => {
+      const book = await read(contents, `chapters: [${list}]\ntitle-page: false\nfront-matter-numbers: roman\n${yaml}`)
+      const { pages } = await readPdf((await converter.pdf(book, NOW)).pdf)
+      const epub = await check(await converter.epub(book, NOW))
+      const files = [...epub['EPUB/content.opf']!.matchAll(/<itemref idref="(\w+)"/g)].map(([, id]) => id === 'nav' ? 'contents' : /<img|(Tom|Jane|Alpha|Beta)(?!.*<img)/s.exec(epub[`EPUB/text/${id!.replace('_xhtml', '.xhtml')}`]!)![0])
+      return { inPdf: pages.map(page => page.images.length ? 'image' : text(page)).filter(Boolean), inEpub: files.join(), notes: book.notes.length }
+    }
+    // Before the first chapter, foreword and so on, unless the list says otherwise
+    assert.deepEqual(await make('dedication, about-the-author, 1, 2'), {
+      inPdf: ['For Tom.', 'Contents|About Jane iv|1 Alpha 1|2 Beta 3|iii', 'About Jane|She writes.|iv', '— Chapter One —|Alpha|Text.|1', 'image', '— Chapter Two —|Beta|Text.|3'],
+      inEpub: 'Tom,contents,Jane,Alpha,<img,Beta', notes: 0,
+    })
+    const front = await make('about-the-author, dedication, contents page, 1, 2')
+    assert.deepEqual([front.inPdf[2], front.inEpub, front.notes], ['Contents|About Jane i|1 Alpha 1|2 Beta 3|v', 'Jane,Tom,contents,Alpha,<img,Beta', 0])
+    // After the start of the story, it only moves in the PDF
+    const middle = await make('dedication, 1, Table of Contents, 2, about-the-author')
+    assert.deepEqual([middle.inPdf[2], middle.inPdf[3], middle.inEpub, middle.notes], ['Contents|1 Alpha 1|2 Beta 5|About Jane|3', 'image', 'Tom,contents,Alpha,<img,Beta,Jane', 1])
+    const last = await make('dedication, 1, 2, about-the-author, contents', 'back-matter-numbers: continue')
+    assert.deepEqual([last.inPdf.at(-1), last.inEpub, last.notes], ['Contents|1 Alpha 1|2 Beta 3|About Jane 4|5', 'Tom,contents,Alpha,<img,Beta,Jane', 1])
+    assert.ok(!(await make('dedication, contents page, 1, 2', 'contents-page: false')).inPdf.some(text => text.startsWith('Contents')))
+  })
+
   const sentence = 'To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. '
   const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.2, `${what}: ${actual}, not ${expected}`)
 
@@ -302,19 +327,83 @@ suite('The PDF', () => {
     near(far.belowText, 1, 'lines below the text')
   })
 
-  test('has its lines on a grid if the author wants, and says where that and the margins are', async () => {
+  test('has the halves of a double-page image next to each other, wherever it is', async () => {
+    const wide = '![](wide.png){.double-page}', tall = '![](tall.png){.full-page}'
+    const images = { 'wide.png': drawPng(200, 160, () => [90]), 'tall.png': drawPng(100, 160, () => [90]) }
+    const lastPages = new Set<number>()
+    for (const length of [9, 24]) {
+      const words = `${sentence}\n\n`.repeat(length)
+      const { pages } = await readPdf((await converter.pdf(await read({ '1.md': `# One\n\n${words}${tall}\n\n${wide}`, '2.md': `${wide}\n\n# Two\n\n${words}${wide}\n\n${words}`, ...images }, 'title-page: false\ncontents-page: false'), NOW)).pdf)
+      const onPages = (test: (page: typeof pages[number]) => boolean) => pages.flatMap((page, i) => test(page) ? [i + 1] : [])
+      const [left, right] = [onPages(({ images: [image] }) => image!?.right > 361), onPages(({ images: [image] }) => image!?.left < -1)]
+      assert.deepEqual([left.length, right], [3, left.map(page => page + 1)])
+      assert.ok(left.every(page => page % 2 === 0), `on pages ${left}`)
+      // After the text of the chapter, in their order, and nothing is lost
+      const [last] = onPages(page => text(page).includes('Chapter Two')), end = onPages(page => page.lines.length > 2).findLast(page => page < last!)!
+      assert.deepEqual([onPages(({ images: [image] }) => image!?.left > -1 && image!.right < 361)[0]! > end, left[0]! > end, left[1]! < last!], [true, true, true])
+      assert.equal(pages.map(text).join(' ').match(/Sherlock/g)!.length, 3 * length)
+      lastPages.add(end % 2)
+    }
+    assert.equal(lastPages.size, 2, 'on the left and on the right')
+  })
+
+  test('can have an image on a page of its own inside the margins, with the header, the page number and a caption', async () => {
+    const contents = { '1.md': `# Alpha\n\n${sentence.repeat(30)}\n\n![A map](map.png){.KIND}\n\n${sentence.repeat(30)}`, '2.md': `![A map](map.png){.KIND}\n\n# Beta\n\n${sentence}`, 'map.png': drawPng(300, 600, () => [90]) }
+    const make = async (kind: string, yaml = '') => {
+      const book = await read({ ...contents, '1.md': contents['1.md'].replace('KIND', kind), '2.md': contents['2.md'].replace('KIND', kind) }, `author: Jane\n${yaml}`)
+      const { pdf, shape: { width, height, inside, outside, top, bottom } } = await converter.pdf(book, NOW)
+      const pages = (await readPdf(pdf)).pages.flatMap(({ images: [image], lines }, i) => image ? [{ ...image, lines, area: { left: i % 2 ? outside : inside, right: width - (i % 2 ? inside : outside), bottom, top: height - top } }] : [])
+      return { pages, words: pages.map(({ lines }) => lines.map(({ text }) => text)), epub: (await check(await converter.epub(book, NOW)))['EPUB/text/ch001.xhtml']! }
+    }
+    const plain = await make('text-area')
+    assert.deepEqual(plain.words.map(words => words.map(word => word.replace(/^\d+$/, 'number'))), [['My Book', 'number'], ['number']]) // The second one is before the title
+    for (const { left, right, bottom, top, area } of plain.pages) {
+      near(top, area.top, 'top')
+      near(bottom, area.bottom, 'bottom')
+      near(left + right, area.left + area.right, 'in the middle')
+    }
+    const captioned = await make('text-area', 'image-captions: true')
+    assert.deepEqual(captioned.words.map(words => words.at(-2)), ['A map', 'A map'])
+    for (const { bottom, area, lines } of captioned.pages) assert.ok(lines.at(-2)!.y < bottom && lines.at(-2)!.y > area.bottom, 'under the image, and above the margin')
+    assert.match(captioned.epub, /class="full-page captioned"[^]*<em>A map<\/em>/)
+    assert.deepEqual((await make('text-area', 'image-headers: false')).words, [[], []])
+    // There's no room for any of that around an image that runs to the edges
+    const full = await make('full-page', 'image-captions: true')
+    assert.deepEqual(full.words, [[], []])
+    assert.doesNotMatch(full.epub, /captioned|<em>/)
+  })
+
+  test('has its lines on a grid if the author wants, and says where that, the margins and the cut are', async () => {
     const paragraphs = `${sentence.repeat(4)}\n\n`.repeat(12)
-    const { pdf, shape } = await converter.pdf(await read({ '1.md': `# One\n\n${paragraphs}***\n\n${paragraphs}` }, 'page-bottoms: grid\ntitle-page: false\ncontents-page: false\nmargin-inside: 1in'), NOW)
-    const { pages } = await readPdf(pdf)
-    assert.ok(pages.length > 4)
-    pages.forEach(({ lines, height }, i) => {
-      const text = lines.slice(1, -1).filter(({ text }) => /[a-z]{3}/.test(text))
-      near(Math.min(...text.map(({ x }) => x)), i % 2 ? shape.outside : shape.inside, `left margin of page ${i + 1}`)
-      for (const { y } of text) {
-        const above = shape.lastBaseline - (height * 72 - y)
-        near(above, Math.round(above / shape.step) * shape.step, `line on page ${i + 1}`)
-      }
-    })
+    const book = await read({ '1.md': `# One\n\n${paragraphs}***\n\n${paragraphs}` }, 'page-bottoms: grid\ntitle-page: false\ncontents-page: false\nmargin-inside: 1in\ncrop-marks: true')
+    for (const print of [false, true]) {
+      const { pdf, shape } = await converter.pdf(book, NOW, print)
+      const { pages } = await readPdf(pdf)
+      assert.ok(pages.length > 4)
+      pages.forEach(({ lines, width, height, strokes }, i) => {
+        const text = lines.slice(1, -1).filter(({ text }) => /[a-z]{3}/.test(text))
+        near(Math.min(...text.map(({ x }) => x)), i % 2 ? shape.outside : shape.inside, `left margin of page ${i + 1}`)
+        for (const { y } of text) {
+          const above = shape.lastBaseline - (height * 72 - y)
+          near(above, Math.round(above / shape.step) * shape.step, `line on page ${i + 1}`)
+        }
+        const marks = (all: number[]) => [...new Set(all.map(Math.round))].sort((a, b) => a - b)
+        const [left, right] = i % 2 ? [shape.cut, shape.spineSlug] : [shape.spineSlug, shape.cut]
+        const expected = print ? [[left, width * 72 - right], [shape.cut, height * 72 - shape.cut]] : [[], []]
+        assert.deepEqual([marks(strokes.filter(({ top, bottom }) => top - bottom > 1).map(({ left }) => left)), marks(strokes.filter(({ left, right }) => right - left > 1).map(({ bottom }) => bottom))], expected.map(marks), `cut of page ${i + 1}`)
+      })
+    }
+  })
+
+  test('says on which page everything with a title starts, as a file for print has no bookmarks', async () => {
+    const book = await read({ 'front/dedication.md': 'For you.', 'part-one.md': '# Part One', '1.md': '# Alpha\n\nText.', '2.md': '# Beta\n\nText.', 'back/about-me.md': '# About Me\n\nText.', 'cover.png': png }, 'chapters: [front/dedication.md, contents page, part-one.md, 1.md, 2.md, back/about-me.md]')
+    for (const print of [false, true]) {
+      const { pdf, outline, start } = await converter.pdf(book, NOW, print)
+      const { pages } = await readPdf(pdf)
+      assert.deepEqual(outline.map(({ title, inside }) => `${inside ? '> ' : ''}${title}`), ['Contents', 'Part One', '> Chapter One: Alpha', '> Chapter Two: Beta', 'About Me'])
+      for (const { title, page } of outline) assert.match(text(pages[page - 1]!), new RegExp(title.split(': ').at(-1)!, 'i'))
+      assert.equal(outline[1]!.page, start)
+    }
   })
 
   test('has the copyright text at the bottom of its page, or at the top', async () => {
@@ -430,7 +519,7 @@ suite('Every setting', () => {
         return [key, values[(run + (values.length === 2 ? Math.floor(run / 2) * (i % 2) + i : 0)) % values.length]]
       }))
       Object.assign(settings, { 'font-size': ['7pt', '9pt', '12pt', '16pt'][run % 4], 'line-height': [1, 1.4, 1.8][run % 3], 'cover': '', 'language': ['en', 'fr', 'de-CH', 'xx', 'pl'][run % 5] })
-      const bookFile: BookFile = { settings, images: { 'map.png': (['in the text', 'full page', 'double page', 'leave out'] as const)[run % 4]! } }
+      const bookFile: BookFile = { settings, images: { 'map.png': PLACEMENTS[run % PLACEMENTS.length]! } }
       const book = await converter.read({ files: source, name: 'mix' }, bookFile)
       assert.ok((await converter.pdf(book, NOW, run % 2 > 0)).pages > 8)
       if (run % 2) assert.ok((await converter.cover(book, NOW)).pdf)
@@ -444,6 +533,11 @@ test('Files that share a folder lose it, and it names the book', () => {
   assert.deepEqual([[...inside.keys()], name], [['1.md', 'images/a.png'], 'my-book'])
   assert.equal(withoutRoot(files({ '1.md': '', 'images/a.png': '' })).files.size, 2)
   assert.equal(withoutRoot(files({ 'My Novel.docx': '' })).name, 'My Novel')
+})
+
+test('One file in a zip can be replaced, and the others stay as they are', () => {
+  const zip = (text: string) => zipSync({ 'mimetype': [strToU8('a book'), { level: 0 }], 'list.xml': strToU8(text), 'text/1.xhtml': strToU8('Text. '.repeat(50)) }, { mtime: '2026-01-02T03:04:05' })
+  assert.deepEqual(replaceInZip(zip('short'), 'list.xml', strToU8('a longer one'.repeat(9))), zip('a longer one'.repeat(9)))
 })
 
 test('Titles become file names that Windows accepts', () => {

@@ -8,7 +8,7 @@ export interface Document { 'pandoc-api-version': number[], meta: Record<string,
 export const text = (value: string): Node => ({ t: 'Str', c: value })
 export const space: Node = { t: 'Space' }
 export const attributes = (id = '', classes: string[] = [], pairs: [string, string][] = []): Attributes => [id, classes, pairs]
-export const div = (name: string, blocks: Node[]): Node => ({ t: 'Div', c: [attributes('', [name]), blocks] })
+export const div = (classes: string, blocks: Node[]): Node => ({ t: 'Div', c: [attributes('', classes.split(' ')), blocks] })
 
 const WITH_INLINES = new Set(['Emph', 'Strong', 'Underline', 'Strikeout', 'Superscript', 'Subscript', 'SmallCaps', 'Para', 'Plain'])
 const WITH_ATTRIBUTES = new Set(['Span', 'Div'])

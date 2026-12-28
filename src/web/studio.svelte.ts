@@ -1,6 +1,7 @@
 // The page's state: the books it remembers, the one that's open, and what the converter makes of it.
-import { defaultOrder, fileName, isIgnored, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
-import type { PageShape } from '../core/pdf.ts'
+import { CONTENTS_PAGE, defaultOrder, fileName, isIgnored, isQuiet, isStory, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
+import type { CoverShape } from '../core/cover.ts'
+import type { Pdf } from '../core/pdf.ts'
 import { complete, findBookFile, writeBookFile, type BookFile, type ChapterEntry, type Kind, type Placement, type SettingKey, type Settings } from '../core/settings.ts'
 import { createClient, Crash, type Client } from './client.ts'
 import type { Intake } from './intake.ts'
@@ -17,12 +18,25 @@ export interface SavedBook {
   book: BookFile
   /** The chapters it had, to spot the new ones. */
   files: string[]
-  /** Whether the pages show their margins and the line grid. Left out, that's only when the text is set on the grid. */
+  /** Whether the pages show their margins and the line grid. Left out, that's only for print, and when the text is set on the grid. */
   guides?: boolean
 }
 
+/** Whether the pages on screen are the PDF for screens or the files for print. */
+export type View = 'screens' | 'print'
+
 /** The finished pages, and what it takes to show them. */
-export interface Made { bytes: Uint8Array<ArrayBuffer>, start: number, cover: boolean, shape: PageShape }
+export interface Made extends Pick<Pdf, 'start' | 'cover' | 'shape' | 'outline'> {
+  view: View
+  bytes: Uint8Array<ArrayBuffer>
+  /** The whole cover, which is a file of its own for print. Missing if it has no image. */
+  wrap?: { bytes: Uint8Array<ArrayBuffer>, shape: CoverShape }
+}
+
+interface Remarks { skipped: string[], notes: string[] }
+
+/** What was made for one of the views, and how many changes that had. */
+interface Version { changes: number, made: Made, /** About the pages, and about the cover for print. */ remarks: Remarks[] }
 
 const DOWNLOADS = { epub: 'Making the e-book', pdf: 'Making the PDF', print: 'Making the PDF for print', cover: 'Making the cover for print' }
 
@@ -33,11 +47,14 @@ export interface ChapterRow {
   /** As the author set them. */
   entry: ChapterEntry
   title: string
-  kind: Kind
+  /** The contents page has none, as it isn't a file. */
+  kind?: Kind
   number?: number
-  listed: boolean
+  listed?: boolean
   /** The titles of the chapters in it, if there's more than one. */
   inside: string[]
+  /** For the contents page: the chapter that it comes before, if that's in the middle of a file. The next row is that file. */
+  before?: string
 }
 
 const KEY = 'ebook-conversion'
@@ -59,7 +76,10 @@ class Studio {
   /** What the folder is called, which the title can come from. */
   #name = ''
   overview = $state.raw<Overview>()
-  pdf = $state.raw<Made>()
+  view = $state<View>('screens')
+  #versions = $state.raw<Partial<Record<View, Version>>>({})
+  /** The pages to show. The ones of the other view stay until these are there. */
+  pdf = $derived((this.#versions[this.view] ?? Object.values(this.#versions)[0])?.made)
   /** The pages that are on screen, which takes a moment longer than making them. */
   #drawn = $state.raw<Made>()
   /** What the folder's book.yaml says, to know when it's out of date. */
@@ -74,47 +94,75 @@ class Studio {
   error = $state('')
   /** Counts what the author changes, to know whether the pages have it all. */
   changes = $state(0)
-  #made = $state(-1)
-  current = $derived(this.#made === this.changes)
-  #changed = 0
+  current = $derived(this.#versions[this.view]?.changes === this.changes)
+  /** How many of them the worker knows about, or -1 if it has to read the book again anyway. */
+  #read = -1
+  /** When the wait for new pages started, or 0 if there's nothing to wait for. */
+  #since = 0
   /** How long it took from the last change until the pages had it, in milliseconds. */
-  took = $state(0)
+  took = $state.raw<Record<View, number>>({ screens: 0, print: 0 })
   /** Whether the pages on screen will be replaced in a moment. That starts with the change itself, so that it never looks as if nothing happens. */
   outdated = $derived(this.pdf !== undefined && !this.error && (!this.current || this.#drawn !== this.pdf))
   /** What it's doing, in words. */
   status = $derived(this.saving ? DOWNLOADS[this.saving] : this.busy || (!this.outdated ? '' : this.#drawn ? 'Updating the pages' : 'Laying out the pages'))
   notices = $state.raw<Notice[]>([])
-  skipped = $state.raw<string[]>([])
-  notes = $state.raw<string[]>([])
+  /** What there was to say about downloads. */
+  #told = $state.raw<Remarks[]>([])
+  #remarks = $derived([this.overview, ...this.#versions[this.view]?.remarks ?? [], ...this.#told])
+  skipped = $derived([...new Set(this.#remarks.flatMap(about => about?.skipped ?? []))])
+  notes = $derived([...new Set(this.#remarks.flatMap(about => about?.notes ?? []))])
 
   #client: Client = this.#connect()
   #timer = 0
-  #making: Promise<void> | undefined
+  #making = false
+  /** Everything that's made waits for what came before it. */
+  #queue: Promise<void> = Promise.resolve()
 
   /** The settings of the open book, with everything the author didn't choose filled in. */
   settings = $derived<Settings>(complete({ ...this.found, ...this.open?.book.settings }))
   #paths = $derived([...this.files?.keys() ?? []].filter(path => !isIgnored(path)))
   #order = $derived(orderChapters(this.#paths, this.open?.book.chapters))
-  leftOut = $derived(this.#order.leftOut)
-  guides = $derived(this.open?.guides ?? this.settings['page-bottoms'] === 'grid')
+  leftOut = $derived([...this.settings['contents-page'] ? [] : [CONTENTS_PAGE], ...this.#order.leftOut])
+  guides = $derived(this.open?.guides ?? (this.view === 'print' || this.settings['page-bottoms'] === 'grid'))
   staleBookFile = $derived(this.#yaml !== undefined && this.open !== undefined && writeBookFile($state.snapshot(this.open.book)) !== this.#yaml)
 
   chapters = $derived.by(() => this.#order.chapters.map((entry): ChapterRow => {
-    const sections = this.overview?.sections.filter(({ file }) => file === entry.file) ?? []
+    const sections = this.#sectionsOf(entry.file)
     const [first] = sections
     const one = sections.length === 1
     return {
-      file: entry.file, entry: this.open?.book.chapters?.find(({ file }) => file === entry.file) ?? { file: entry.file },
+      file: entry.file, entry: this.#order.exact.find(({ file }) => file === entry.file)!,
       title: one ? first!.title : nameToTitle(entry.file),
       kind: one ? first!.kind : entry.kind, number: one ? first!.number : undefined, listed: first?.listed ?? true,
-      inside: one ? [] : sections.map(({ title, number }) => title || `Chapter ${number}`),
+      inside: one ? [] : sections.map(titleOf),
     }
   }))
+  /** The chapters, and the contents page in its place if there is one. */
+  rows = $derived.by((): ChapterRow[] => {
+    if (!this.settings['contents-page'] || (this.overview && !this.overview.contents)) return this.chapters
+    const { contentsAt } = this.#order
+    const place = contentsAt ?? this.#usualPlace(this.chapters)
+    const sections = this.#sectionsOf(contentsAt === undefined ? this.chapters[place]?.file : undefined)
+    const next = sections.findIndex(({ afterContents }) => afterContents)
+    const contents = { file: CONTENTS_PAGE, entry: { file: CONTENTS_PAGE }, title: this.overview?.contents ?? 'Contents', inside: [], ...next > 0 && { before: titleOf(sections[next]!) } }
+    return this.chapters.toSpliced(place, 0, contents)
+  })
 
   /** Details that were in the text itself, or came from the folder's name. */
   get found(): Partial<Settings> {
     const { title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back } = this.overview?.settings ?? {}
     return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back }).filter(([, value]) => value))
+  }
+
+  #sectionsOf = (file?: string) => file === undefined ? [] : this.overview?.sections.filter(section => section.file === file) ?? []
+
+  /** Where the contents page goes in a list, if nobody moved it. */
+  #usualPlace(list: { file: string }[]): number {
+    const place = list.findIndex(({ file }) => {
+      const sections = this.#sectionsOf(file)
+      return sections.length ? sections.some(({ afterContents }) => afterContents) : !isQuiet(this.#order.chapters.find(entry => entry.file === file)!.kind)
+    })
+    return place < 0 ? list.length : place
   }
 
   constructor() {
@@ -172,12 +220,13 @@ class Studio {
       // if the folder has the same name, and at least half of the same chapters.
       const folder = name || chapters.sort().join('|')
       const known = this.books.find(({ folder: other, files }) => other === folder && files.filter(file => chapters.includes(file)).length >= files.length / 2)
+      const before = this.#id
       if (!this.open || this.files) this.#id = known?.id ?? this.#create(folder)
+      if (this.#id !== before) this.view = 'screens'
       this.open!.folder = folder
       this.#name = name
       this.files = files
-      this.overview = this.pdf = this.#drawn = undefined
-      this.took = 0
+      this.#clear()
       this.#yaml = undefined
     }
 
@@ -200,8 +249,8 @@ class Studio {
   #useBookFile(yaml: BookFile, before: BookFile) {
     if (yaml.chapters) {
       // The page needs the exact paths, which book.yaml can be loose about
-      const { chapters, missing } = orderChapters(this.#paths, yaml.chapters)
-      yaml.chapters = yaml.chapters.filter(({ file }) => !missing.includes(file)).map((entry, i) => ({ ...entry, file: chapters[i]!.file }))
+      const { exact, missing } = orderChapters(this.#paths, yaml.chapters)
+      yaml.chapters = exact
       if (missing.length) this.notices = [...this.notices, { text: `book.yaml lists files that aren't in the folder: ${missing.join(', ')}.` }]
     }
     this.open!.book = yaml
@@ -220,9 +269,9 @@ class Studio {
 
   /** Puts chapters that weren't there last time where their names say they go. */
   #addNewChapters(files: string[], { book, files: known }: SavedBook) {
-    const usual = defaultOrder(files).map(({ file }) => file)
-    const list = book.chapters!.filter(({ file }) => files.includes(file))
-    const fresh = usual.filter(file => !known.includes(file) && !list.some(entry => entry.file === file))
+    const usual = defaultOrder(files)
+    const list = book.chapters!.filter(({ file }) => file === CONTENTS_PAGE || files.includes(file))
+    const fresh = usual.map(({ file }) => file).filter(file => !known.includes(file) && !list.some(entry => entry.file === file))
     for (const file of fresh) insert(list, file, usual)
     book.chapters = list
     if (fresh.length) this.notices = [...this.notices, { text: `New since last time: ${fresh.join(', ')}.` }]
@@ -236,9 +285,19 @@ class Studio {
 
   close() {
     this.#id = this.error = ''
-    this.files = this.overview = this.pdf = this.#drawn = undefined
-    this.took = 0
-    this.notices = this.skipped = this.notes = []
+    this.files = undefined
+    this.view = 'screens'
+    this.notices = []
+    this.#clear()
+  }
+
+  /** Forgets everything that was made. */
+  #clear() {
+    this.overview = this.#drawn = undefined
+    this.#versions = {}
+    this.#read = -1
+    this.#told = []
+    this.took = { screens: 0, print: 0 }
   }
 
   forget(id: string) {
@@ -265,16 +324,31 @@ class Studio {
     this.changed()
   }
 
-  /** Changes the chapter list, which is only written down once it's not the usual one. */
+  /** Changes the list as it's on screen. */
   arrange(change: (list: ChapterEntry[]) => void) {
-    const list = this.chapters.map(({ entry }) => ({ ...entry }))
+    const list = this.rows.map(({ entry }) => ({ ...entry }))
     change(list)
-    this.open!.book.chapters = list
-    this.changed()
+    // Every row stays where it is on screen, but the contents page isn't written down if that's where it would be anyway
+    const place = list.findIndex(({ file }) => file === CONTENTS_PAGE)
+    if (place === this.#usualPlace(list.filter(({ file }) => file !== CONTENTS_PAGE))) list.splice(place, 1)
+    this.#list(list)
+  }
+
+  leaveOut(file: string) {
+    if (file === CONTENTS_PAGE) this.set('contents-page', false)
+    else this.#list(this.#order.exact.filter(entry => entry.file !== file))
   }
 
   putBack(file: string) {
-    this.arrange(list => insert(list, file, defaultOrder(this.#paths).map(({ file }) => file)))
+    if (file === CONTENTS_PAGE) return this.set('contents-page')
+    const list = [...this.#order.exact]
+    insert(list, file, defaultOrder(this.#paths))
+    this.#list(list)
+  }
+
+  #list(chapters: ChapterEntry[]) {
+    this.open!.book.chapters = chapters
+    this.changed()
   }
 
   usualOrder() {
@@ -292,9 +366,18 @@ class Studio {
     this.#save()
   }
 
+  /** Shows the PDF for screens, or the files for print. */
+  look(view: View) {
+    this.view = view
+    this.error = ''
+    this.#since = this.current ? 0 : performance.now()
+    void this.make()
+  }
+
   changed(delay = 600) {
     this.changes++
-    this.#changed = performance.now()
+    this.#since = performance.now()
+    this.#told = []
     this.error = ''
     this.#save()
     clearTimeout(this.#timer)
@@ -322,52 +405,54 @@ class Studio {
     }
   }
 
-  /** Makes the pages, again if something changes meanwhile. */
-  make(): Promise<void> {
-    if (!this.files || this.engines !== 'ready') return Promise.resolve()
-    return this.#making ??= this.#makeUntilCurrent().finally(() => {
-      this.#making = undefined
+  /** Makes the pages of a view, again if something changes meanwhile, for as long as anyone wants them. */
+  make(view = this.view, wanted = () => this.view === view): Promise<void> {
+    return this.#queue = this.#queue.then(async () => {
+      this.#making = true
+      while (this.open && this.files && this.engines === 'ready' && !this.error && this.#versions[view]?.changes !== this.changes && wanted()) {
+        await this.#makeOnce(view, this.open).catch(error => this.#fail(error))
+      }
+      this.#making = false
       this.busy = ''
     })
   }
 
-  async #makeUntilCurrent() {
-    while (this.open && this.files && !this.current && !this.error) {
-      const { id, book } = this.open
-      const { changes } = this
-      try {
-        this.busy = this.pdf ? 'Updating the pages' : 'Reading your book'
-        const overview = await this.#client.read($state.snapshot(book))
-        if (this.#id !== id) continue
-        this.overview = overview
-        this.skipped = overview.skipped
-        this.notes = overview.notes
-        Object.assign(this.open, { title: overview.settings.title, author: overview.settings.author })
-        this.#save()
-        if (!this.pdf) this.busy = 'Laying out the pages'
-        const { pdf, start, cover, shape, skipped, notes } = await this.#client.pdf(Date.now(), false)
-        if (this.#id !== id) continue
-        this.pdf = { bytes: pdf as Uint8Array<ArrayBuffer>, start, cover, shape }
-        this.#made = changes
-        this.skipped = [...overview.skipped, ...skipped]
-        this.notes = [...overview.notes, ...notes]
-      } catch (error) {
-        await this.#fail(error as Error)
-      }
+  async #makeOnce(view: View, { id, book }: SavedBook) {
+    const { changes } = this
+    if (this.#read !== changes) {
+      this.busy = this.pdf ? 'Updating the pages' : 'Reading your book'
+      const overview = await this.#client.read($state.snapshot(book))
+      if (this.#id !== id) return
+      this.#read = changes
+      this.overview = overview
+      Object.assign(this.open!, { title: overview.settings.title, author: overview.settings.author })
+      this.#save()
     }
+    const print = view === 'print'
+    this.busy = this.#versions[view] ? 'Updating the pages' : `Laying out the pages${print ? ' for print' : ''}`
+    const { pdf, pages, bleed, start, cover, shape, outline, skipped, notes } = await this.#client.pdf(Date.now(), print)
+    const around = print ? await this.#client.cover(Date.now()) : undefined
+    if (this.#id !== id) return
+    const wrap = around?.pdf && { bytes: around.pdf as Uint8Array<ArrayBuffer>, shape: around.shape }
+    if (print) notes.unshift(`The PDF for print has ${pages} pages, ${bleed ? 'with bleed' : `without bleed${this.overview!.settings.bleed === 'auto' ? ', as no image runs to the edge' : ''}`}.${wrap ? ' Its cover is a file of its own.' : ''}`)
+    const made = { view, bytes: pdf as Uint8Array<ArrayBuffer>, start, cover, shape, outline, ...wrap && { wrap } }
+    this.#versions = { ...this.#versions, [view]: { changes, made, remarks: [{ skipped, notes }, ...around ? [{ skipped: around.skipped, notes: around.notes }] : []] } }
   }
 
   /** These pages are on screen now. */
   drew(made: Made) {
-    // The first time takes longer, as it has to load the programs too
-    if (this.#drawn && this.#drawn !== made && this.current) this.took = performance.now() - this.#changed
+    if (this.#since && this.current && made === this.pdf) {
+      // The first time takes longer, as it has to load the programs too
+      if (this.#drawn) this.took = { ...this.took, [this.view]: performance.now() - this.#since }
+      this.#since = 0
+    }
     this.#drawn = made
   }
 
   async #fail(error: Error) {
-    this.#made = -1
     this.error = error instanceof Crash ? 'The converter ran out of memory, or crashed. Closing other tabs and apps can help. Any change starts it again.' : error.message
     if (!(error instanceof Crash)) return
+    this.#read = -1
     this.#client.stop()
     this.#client = this.#connect()
     if (this.files) await this.#client.open(this.files, this.#name)
@@ -385,6 +470,7 @@ class Studio {
   }
 
   async save(kind: keyof typeof DOWNLOADS) {
+    const id = this.#id
     this.saving = kind
     try {
       const name = fileName(this.settings.title)
@@ -393,18 +479,14 @@ class Studio {
         return offer(new Blob([epub as Uint8Array<ArrayBuffer>], { type: 'application/epub+zip' }), `${name}.epub`)
       }
       clearTimeout(this.#timer)
-      await this.make()
-      if (!this.current || !this.pdf) return
-      if (kind === 'pdf') return offer(new Blob([this.pdf.bytes], { type: 'application/pdf' }), `${name}.pdf`)
-      if (kind === 'print') {
-        const { pdf, pages, bleed, skipped, notes } = await this.#client.pdf(Date.now(), true)
-        offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (print).pdf`)
-        this.#tell(skipped, [`The PDF for print has ${pages} pages, ${bleed ? 'with bleed' : `without bleed${this.overview?.settings.bleed === 'auto' ? ', as no image runs to the edge' : ''}`}. Its cover is a file of its own.`, ...notes])
-      } else {
-        const { pdf, skipped, notes } = await this.#client.cover(Date.now())
-        if (pdf) offer(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${name} (cover).pdf`)
-        this.#tell(skipped, notes)
-      }
+      const view = kind === 'pdf' ? 'screens' : 'print'
+      await this.make(view, () => this.#id === id)
+      const version = this.#versions[view]
+      if (this.#id !== id || this.error || !version) return
+      const bytes = kind === 'cover' ? version.made.wrap?.bytes : version.made.bytes
+      if (bytes) offer(new Blob([bytes], { type: 'application/pdf' }), `${name}${kind === 'pdf' ? '' : ` (${kind})`}.pdf`)
+      this.#told = [...this.#told, version.remarks[kind === 'cover' ? 1 : 0]!]
+      if (this.view !== view) void this.make()
     } catch (error) {
       await this.#fail(error as Error)
     } finally {
@@ -412,19 +494,21 @@ class Studio {
     }
   }
 
-  /** Adds what there is to say about a download to what's there about the pages. */
-  #tell(skipped: string[], notes: string[]) {
-    this.skipped = [...new Set([...this.skipped, ...skipped])]
-    this.notes = [...new Set([...this.notes, ...notes])]
-  }
-
   picture = (path: string): Promise<Uint8Array | undefined> => this.files?.has(path) ? Promise.resolve(this.files.get(path)) : this.#client.picture(path)
 }
 
+const titleOf = ({ title, number }: Overview['sections'][number]) => title || `Chapter ${number}`
+
 /** Adds a chapter after the one that usually comes before it. */
-function insert(list: ChapterEntry[], file: string, usual: string[]) {
-  const previous = usual.slice(0, usual.indexOf(file)).findLast(other => list.some(entry => entry.file === other))
-  list.splice(previous === undefined ? 0 : list.findIndex(entry => entry.file === previous) + 1, 0, { file })
+function insert(list: ChapterEntry[], file: string, usual: { file: string, kind: Kind }[]) {
+  const at = usual.findIndex(entry => entry.file === file)
+  const isListed = (entry: { file: string }) => list.some(({ file }) => file === entry.file)
+  const previous = usual.slice(0, at).findLast(isListed)
+  let place = previous ? list.findIndex(({ file }) => file === previous.file) + 1 : 0
+  // A foreword or chapter one goes after the contents page, unless that's somewhere at the back
+  const before = list.slice(0, place)
+  if (list[place]?.file === CONTENTS_PAGE && !isQuiet(usual[at]!.kind) && !usual.some(({ file, kind }) => isStory(kind) && before.some(entry => entry.file === file))) place++
+  list.splice(place, 0, { file })
 }
 
 function offer(file: Blob, name: string) {

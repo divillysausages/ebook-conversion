@@ -25,6 +25,13 @@ export function drawPng(width: number, height: number, pixel: (x: number, y: num
   return new Uint8Array(Buffer.concat([Buffer.from('\x89PNG\r\n\x1A\n', 'latin1'), ...chunks.map(([type, data]) => chunk(type, data))]))
 }
 
+/** The resolution of a PNG. The file has it in dots per metre: across, down, and a 1 for the metre. */
+export function resolution(dpi: number): Record<string, Uint8Array> {
+  const pHYs = Buffer.alloc(9, 1)
+  for (const at of [0, 4]) pHYs.writeUInt32BE(Math.round(dpi / 0.0254), at)
+  return { pHYs }
+}
+
 let seed = 1
 const noise = () => (seed = seed * 48271 % 2147483647) % 256
 

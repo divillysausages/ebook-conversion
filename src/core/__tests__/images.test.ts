@@ -9,7 +9,7 @@ import { createImages, inspect, type Drawing } from '../images.ts'
 import { createConverter } from '../index.ts'
 import { loadTypst } from '../typst.ts'
 import { readPdf } from './pdf.ts'
-import { drawPng, png } from './png.ts'
+import { drawPng, png, resolution } from './png.ts'
 
 const images = createImages(host.codec)
 const [RED, BLUE] = [[255, 0, 0], [0, 0, 255]]
@@ -49,12 +49,6 @@ function withDots(jpeg: Uint8Array, dots: number, unit: number): Uint8Array {
   return new Uint8Array(file)
 }
 
-/** The resolution of a PNG. The file has it in dots per metre: across, down, and a 1 for the metre. */
-function resolution(dpi: number): Record<string, Uint8Array> {
-  const pHYs = Buffer.alloc(9, 1)
-  for (const at of [0, 4]) pHYs.writeUInt32BE(Math.round(dpi / 0.0254), at)
-  return { pHYs }
-}
 /** Four colours, as in files for a printing press: 16 × 24 pixels of red. */
 const cmyk = new Uint8Array(Buffer.from('/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwAQCwwODAoQDg0OEhEQExgoGhgWFhgxIyUdKDozPTw5Mzg3QEhcTkBEV0U3OFBtUVdfYmdoZz5NcXlwZHhcZWdj/8AAFAgAGAAQBEMRAE0RAFkRAEsRAP/EABUAAQEAAAAAAAAAAAAAAAAAAAAG/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAA4EQwBNAFkASwAAPwC/QSDVIAAAAAAP/9k=', 'base64'))
 const gif = new Uint8Array(Buffer.from('GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xFF\xFF\xFF,\0\0\0\0\x02\0\x01\0\0\x02\x02\x04\x0A\0;', 'latin1'))

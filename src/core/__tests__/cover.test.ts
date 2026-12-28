@@ -10,7 +10,7 @@ import { createConverter } from '../index.ts'
 import { readBookFile } from '../settings.ts'
 import { loadTypst } from '../typst.ts'
 import { readPdf } from './pdf.ts'
-import { drawPng, png } from './png.ts'
+import { drawPng, png, resolution } from './png.ts'
 
 const NOW = new Date('2026-01-02T03:04:05Z')
 const converter = createConverter(host)
@@ -80,18 +80,51 @@ suite('The cover for print', () => {
     const { lines, notes, images: drawn } = await make('description: Hello.', 38, { 'cover.png': front, 'back-cover.png': drawPng(800, 800, () => [90]) })
     assert.deepEqual(lines, [])
     assert.ok(drawn.some(image => Math.abs(image.bottom - 9) < 0.01 && image.left < 0 && image.dpi === 100))
-    assert.match(notes.join('\n'), /back-cover\.png has another shape than the page, so 38% of it is cut off\. It would fit at 1500 × 2400 pixels\./)
+    assert.match(notes.join('\n'), /back-cover\.png has another shape than the page, so 38% of it is cut off\. It would fit at 1500 × 2400 pixels, or 1575 × 2475 with bleed\./)
     assert.match(notes.join('\n'), /these have fewer: back-cover\.png \(100 DPI, should be 1500 × 2400 pixels\), cover\.png \(50 DPI, should be 1500 × 2400 pixels\)/)
   })
 
+  test('cuts off the bleed that an image already has, going by its shape, unless the author knows better', async () => {
+    const draw = (width: number, height: number, dpi?: number) => drawPng(width, height, () => [90], dpi ? resolution(dpi) : {})
+    // How far each image should go past the page at the left, at the right, and at the top and bottom, in points
+    for (const [yaml, front, back, expected, said] of [
+      ['', draw(1000, 1600), draw(1000, 1600), [[0, 0, 0], [0, 0, 0]], []],
+      ['', draw(1050, 1650), draw(1025, 1650), [[9, 9, 9], [9, 0, 9]], ['around it', 'on three sides']],
+      ['', draw(1025, 1650), draw(1050, 1650), [[0, 9, 9], [9, 9, 9]], ['on three sides', 'around it']],
+      ['page-size: A5', draw(1540, 2160), draw(1510, 2160), [[8.5, 8.5, 8.5], [8.5, 0, 8.5]], ['around it', 'on three sides']],
+      ['bleed: 0.25in', draw(1100, 1700), draw(1050, 1650), [[18, 18, 18], [9, 9, 9]], ['around it', 'around it']],
+      ['page-size: 8x8in', draw(825, 825), draw(825, 825, 100), [[0, 0, 0], [9, 9, 9]], ['around it']],
+      ['cover-image-bleed: 0', draw(1025, 1600), draw(1050, 1600), [[4.5, 4.5, 0], [9, 9, 0]], []],
+      ['cover-image-bleed: 0.25in', draw(1100, 1700), draw(1050, 1700), [[18, 18, 18], [18, 0, 18]], []],
+    ] as const) {
+      const { width, height, images: drawn, notes } = await make(`${yaml}\nspine-width: 1in`, 38, { 'cover.png': front, 'back-cover.png': back })
+      const bleed = yaml.startsWith('bleed') ? 18 : 9, [across, down] = [(width * 72 - 72) / 2 - bleed, height * 72 - 2 * bleed]
+      const starts = { front: bleed + across + 72, back: bleed }
+      const over = (start: number) => (image: typeof drawn[number]) => [start - image.left, image.right - start - across, image.top - bleed - down, bleed - image.bottom].map(side => Math.round(side * 10) / 10)
+      for (const [side, [left, right, ends]] of [['front', expected[0]], ['back', expected[1]]] as const) {
+        const found = drawn.map(over(starts[side]))
+        assert.ok(found.some(sides => [left, right, ends, ends].every((side, i) => Math.abs(sides[i]! - side) <= 0.1)), `${yaml} ${side}: ${JSON.stringify(found)}`)
+      }
+      assert.deepEqual(notes.flatMap(note => /has the shape of the page with .* of bleed (.*), so that's cut off/.exec(note)?.[1] ?? []), said, yaml)
+    }
+    // The PDF for screens doesn't show that part either
+    for (const [yaml, [wide, high], page, box] of [['', [1050, 1650], [360, 576], [-9, -9, 369, 585]], ['cover-image-bleed: 0', [1000, 1600], [360, 576], [0, 0, 360, 576]], ['cover-image-bleed: 9pt', [1050, 1250], [360, 432], [-9, -9, 369, 441]]] as const) {
+      const book = await converter.read({ files: new Map([['1.md', strToU8('# One\n\nText.')], ['cover.png', draw(wide, high)]]), name: 'Book' }, readBookFile(yaml).book)
+      const { width, height, images: [image] } = (await readPdf((await converter.pdf(book, NOW)).pdf)).pages[0]!
+      assert.deepEqual([[width * 72, height * 72], [image!.left, image!.bottom, image!.right, image!.top]].map(sides => sides.map(Math.round)), [page, box], yaml)
+    }
+  })
+
   test('has crop marks if the author asks for them, and marks for the folds', async () => {
-    const { width, height, strokes } = await make('crop-marks: true', 200)
+    const { width, height, strokes, shape } = await make('crop-marks: true', 200)
     assert.deepEqual([width, height], [10.5 + 0.25 + 0.5, 8.75])
     const [left, right, bottom, top] = [27, width * 72 - 27, 27, height * 72 - 27]
     const upright = strokes.filter(stroke => stroke.top - stroke.bottom > 1).map(stroke => Math.round(stroke.left))
     const flat = strokes.filter(stroke => stroke.right - stroke.left > 1).map(stroke => Math.round(stroke.bottom))
     assert.deepEqual([...new Set(upright)].sort((a, b) => a - b), [left, left + 360, left + 396, right])
     assert.deepEqual([...new Set(flat)].sort((a, b) => a - b), [bottom, top])
+    // Which is also where the web page draws them
+    assert.deepEqual([shape.cut, ...shape.folds, shape.width - shape.cut, shape.height - shape.cut].map(Math.round), [left, left + 360, left + 396, right, top])
     for (const stroke of strokes) assert.ok(stroke.right <= left - 9 || stroke.left >= right + 9 || stroke.top <= bottom - 9 || stroke.bottom >= top + 9, 'outside of the bleed')
   })
 
@@ -101,11 +134,12 @@ suite('The cover for print', () => {
     damaged.fill(0, 60, 3000)
     const without = await makeCover(await typst, images, await read({}), 38, NOW)
     assert.equal(without.pdf, undefined)
-    assert.match(without.skipped.join(), /needs an image for the front/)
+    assert.match(without.notes.join(), /needs an image for the front/)
     const back = await makeCover(await typst, images, await read({ 'cover.png': front, 'back-cover.png': damaged }), 38, NOW)
     assert.match(back.skipped.join(), /^back-cover\.png, in the cover for print: it's damaged/)
     assert.deepEqual((await readPdf(back.pdf!)).pages[0]!.lines.map(({ text }) => text), ['Hello.'])
     const none = await makeCover(await typst, images, await read({ 'cover.png': damaged }), 38, NOW)
-    assert.match(none.skipped.join(), /^cover\.png, in the cover for print: it's damaged.*needs an image for the front/s)
+    assert.match(none.skipped.join(), /^cover\.png, in the cover for print: it's damaged/)
+    assert.match(none.notes.join(), /needs an image for the front/)
   })
 })

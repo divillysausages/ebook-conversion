@@ -13,7 +13,10 @@
     for (const [path, placement] of Object.entries(studio.open?.book.images ?? {})) if (found.has(path) || placement === 'leave out') found.set(path, placement)
     return [...found].filter(([path]) => path !== cover)
   })
-  const LABELS: Record<Placement, string> = { 'in the text': 'In the text', 'full page': 'A page of its own', 'double page': 'Across two pages', 'leave out': 'Leave it out' }
+  const LABELS: Record<Placement, string> = {
+    'in the text': 'In the text', 'text area': 'A page, inside the margins', 'full page': 'A page, to the edges',
+    'double page': 'Two pages, to the edges', 'leave out': 'Leave it out',
+  }
 
   /** Shows an image, wherever it came from. */
   const show = (path: string) => (img: HTMLImageElement) => {

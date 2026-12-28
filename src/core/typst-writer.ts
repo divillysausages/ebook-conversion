@@ -51,8 +51,8 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
     inList = false
     return code
   }
-  /** Double-page images by id, as pages.ts may have to move them. */
-  const plates = new Map<string, unknown[]>()
+  /** Images on whole pages by id, as pages.ts may have to move them: to a later paragraph, or to pages of their own after the text. */
+  const plates = new Map<string, { moved: unknown[], own: string }>()
 
   /** `at` is its place among its neighbours. */
   function inline(node: Node, at: number): string {
@@ -133,15 +133,19 @@ export function createWriter({ pictures, settings, dropCap, smallCaps, breaks, i
     const words = plainText(alt)
     const placement = placementOf(node)
     const path = string(`/images/${name}`)
-    if (placement === 'full page' || placement === 'double page') {
+    const caption = captionOf(node, settings)
+    if (placement !== 'in the text') {
+      const kind = placement.replace(' ', '-')
+      const code = [path, typst(words || null), ...placement === 'text area' ? [caption.length ? inlines(caption) : 'none'] : []].join(', ')
+      const own = `own-${kind}(${code})`
+      if (before) return own
       const id = `i${next()}`
-      plates.set(id, [id, `/images/${name}`, words || null])
-      return `${placement === 'full page' ? 'full-page' : 'double-page'}${before ? '-before' : ''}(${string(id)}, ${path}, ${typst(words || null)})`
+      plates.set(id, { moved: [id, `/images/${name}`, words || null], own })
+      return `${kind}(${string(id)}, ${code})`
     }
     // As Pandoc has it for the EPUB: with "in" or "inch", and in pixels if there's no unit
     const size = pairs.find(([key]) => key === 'width')?.[1].replace(/inch$/, 'in') ?? ''
     const [, amount, unit = 'px'] = /^(\d*\.?\d+)(px|in|cm|mm|pt|%)?$/.exec(size) ?? []
-    const caption = captionOf(node, settings)
     const width = !amount ? 'auto' : unit === 'px' ? `${Number(amount) * 0.75}pt` : size
     return `picture(${string(`i${next()}`)}, ${path}, width: ${width}, alt: ${typst(words || null)}${caption.length ? `, caption: ${inlines(caption)}` : ''})`
   }

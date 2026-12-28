@@ -2,15 +2,16 @@
 // typesetter would do by hand: page numbers and headers, level page bottoms, images that don't leave gaps.
 import { everyNode, plainText, type Node } from './ast.ts'
 import { createDrawings, PRINT_DPI, tooSmall, type Drawings, type Original } from './drawings.ts'
+import { isQuiet, isStory } from './files.ts'
 import { builtIn } from './fonts.ts'
 import type { Images } from './images.ts'
 import { createPages } from './pages.ts'
-import { isJustNumber, placementOf, type Book, type Section } from './read.ts'
+import { contentsTitle, isJustNumber, isOnContents, placementOf, type Book, type Section } from './read.ts'
 import { pageSize, toPoints, type Settings } from './settings.ts'
 import { TEMPLATE } from './template.ts'
 import { createWriter, typst as value } from './typst-writer.ts'
 import { TypstError, type Layout, type Mark, type Typst } from './typst.ts'
-import { chapterNumber, roman, wordsFor } from './words.ts'
+import { chapterNumber, roman } from './words.ts'
 
 export interface Pdf {
   pdf: Uint8Array
@@ -23,6 +24,8 @@ export interface Pdf {
   cover: boolean
   /** The margins and the lines of the other pages. */
   shape: PageShape
+  /** Where to find its chapters, and everything else that has a title. Chapters are inside their part. */
+  outline: { title: string, page: number, inside: boolean }[]
   /** Images that Typst can't show. */
   skipped: string[]
   /** Other things the author should know. */
@@ -30,9 +33,6 @@ export interface Pdf {
 }
 
 interface PageInfo { header: string | null, footer: string | null, number: string | null }
-
-const QUIET = ['copyright', 'dedication', 'epigraph']
-const STORY = ['chapter', 'unnumbered', 'part']
 
 /** Laying out again only takes a fraction of the first time, and it's nearly always done after four. */
 const MOST_ROUNDS = 12
@@ -93,7 +93,7 @@ async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean)
   const { settings } = book
   const bleed = print ? bleedFor(book) : 0
   const shape = measurePage(settings, bleed, print && settings['crop-marks'])
-  const { main, contents, plates } = writeBook(book)
+  const { main, contents, titles, plates } = writeBook(book)
   const constants = `#let s = ${value(describe(book, shape, now, print))}`
   const typeset = (data: string) => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
 
@@ -110,8 +110,8 @@ async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean)
       `#let tune = ${value(Object.fromEntries(pages.tuning))}`,
       `#let probes = ${value(Object.fromEntries(Map.groupBy(pages.probes, ([key]) => key.split(' ')[0]!)))}`,
       `#let floating = ${value([...pages.floating])}`,
-      `#let moved = ${value([...pages.moved.keys()])}`,
-      `#let after = ${value(Object.fromEntries([...Map.groupBy(pages.moved, ([, paragraph]) => String(paragraph))].map(([paragraph, images]) => [paragraph, images.map(([id]) => plates.get(id))])))}`,
+      `#let moved = ${value(Object.fromEntries(pages.moved))}`,
+      `#let after = ${value(Object.fromEntries([...Map.groupBy([...pages.moved].filter(([, place]) => typeof place === 'number'), ([, paragraph]) => String(paragraph))].map(([paragraph, images]) => [paragraph, images.map(([id]) => plates.get(id)!.moved)])))}`,
     ].join('\n')
     if (data === last) break
     last = data
@@ -130,28 +130,31 @@ async function layOut(drawings: Drawings, book: Book, now: Date, print: boolean)
   const pdf = layout!.pdf()
   layout!.free()
   return {
-    pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => STORY.includes(kind))?.id ?? '') ?? 1, bleed: bleed > 0, cover: !!book.cover, shape,
+    pdf, pages: table.length, start: starts.get(book.sections.find(({ kind }) => isStory(kind))?.id ?? '') ?? 1, bleed: bleed > 0, cover: !!book.cover, shape,
+    outline: titles.map(({ id, ...title }) => ({ ...title, page: starts.get(id)! })),
     notes: print ? tooSmall(placed) : [],
   }
 }
 
 /** What goes at the top and bottom of every page. */
-function headersAndNumbers({ settings, sections, cover }: Book, marks: Mark[]): { table: (PageInfo | null)[], starts: Map<string, number> } {
+function headersAndNumbers({ settings, sections, contents, cover }: Book, marks: Mark[]): { table: (PageInfo | null)[], starts: Map<string, number> } {
   const starts = new Map(marks.filter(({ kind }) => kind === 'section').map(({ data, page }) => [data as string, page]))
   const byId = new Map(sections.map(section => [section.id, section]))
-  const first = sections.find(({ kind }) => STORY.includes(kind))
-  const last = sections.findLast(({ kind }) => STORY.includes(kind))
+  const first = sections.find(({ kind }) => isStory(kind))
+  const mainEnd = sections.findLastIndex(({ kind }) => isStory(kind))
   const mainStart = first ? starts.get(first.id)! : Infinity
-  const backStart = Math.min(...sections.slice(last ? sections.indexOf(last) + 1 : 0).map(({ id }) => starts.get(id)!))
-  const written = new Set(marks.filter(({ kind }) => ['line', 'section', 'break', 'picture'].includes(kind)).map(({ page }) => page))
-  const images = new Set(marks.filter(({ kind }) => kind === 'plate').map(({ page }) => page))
+  const backStart = Math.min(...[...sections.slice(mainEnd + 1).map(({ id }) => id), ...contents !== undefined && contents > mainEnd ? ['contents'] : []].map(id => starts.get(id)!))
+  /** Pages with something on them, other than an image that runs to the edges. */
+  const written = new Set(marks.filter(({ kind }) => ['line', 'section', 'break', 'picture', settings['image-headers'] ? 'frame' : ''].includes(kind)).map(({ page }) => page))
   const inOrder = [...starts].sort((a, b) => a[1] - b[1])
+  /** Pages with an image before the title of a chapter. They're part of it already, and like the page with the title they have no header. */
+  const before = new Map(marks.filter(({ kind }) => kind === 'before').map(({ data, page }) => [page, data as string]))
 
   const table = Array.from({ length: Math.max(...marks.map(({ page }) => page)) }, (_, i): PageInfo | null => {
     const page = i + 1
-    const [id, start] = inOrder.findLast(([, start]) => start <= page) ?? []
+    const [id, start] = before.has(page) ? [before.get(page)!, page] : inOrder.findLast(([, start]) => start <= page) ?? []
     const section = byId.get(id!)
-    if (!written.has(page) || images.has(page) || (section ? QUIET.includes(section.kind) || section.kind === 'part' : id !== 'contents')) return null
+    if (!written.has(page) || (section ? isQuiet(section.kind) || section.kind === 'part' : id !== 'contents')) return null
     const running = (setting: 'header-left-page' | 'header-right-page' | 'footer-left-page' | 'footer-right-page') => {
       const choice = settings[setting]
       if (start === page || choice === 'none') return null
@@ -258,7 +261,7 @@ export function sectionName({ kind, number, label: ownLabel, title, heading }: S
 
 /** The parts of a book in order, with the pages that the author doesn't have to write. */
 function writeBook(book: Book) {
-  const { settings, sections, pictures, cover } = book
+  const { settings, sections, contents: contentsAt, pictures, cover } = book
   const ids = new Set<string>()
   collectIds(sections, ids)
   const writer = createWriter({
@@ -269,10 +272,11 @@ function writeBook(book: Book) {
   const chaptersOn = settings['chapters-start-on']
   const side = chaptersOn === 'right' ? 'odd' : chaptersOn === 'left' ? 'even' : undefined
   const code: string[] = ['#import "/template.typ": *', '#import "/data.typ": entries', '#show: book']
+  const titles: { id: string, title: string, inside: boolean }[] = []
   const start = (to?: string) => code.push(`#pagebreak(weak: true${to ? `, to: "${to}"` : ''})`)
 
   // These numbers are for the page box of a PDF reader. The cover has letters, so that no number is there twice.
-  if (cover) code.push('#set page(numbering: "A")', `#cover("/images/${cover.name}", ${value(settings.title)})`)
+  if (cover) code.push('#set page(numbering: "A")', `#cover("/images/${cover.name}", ${value(settings.title)}, ${value(cover.bleed)})`)
   start('odd')
   code.push('#set page(numbering: "i")', '#counter(page).update(1)')
   if (settings['half-title-page']) {
@@ -280,26 +284,25 @@ function writeBook(book: Book) {
     start('odd')
   }
   if (settings['title-page']) code.push(`#title-page(${value(settings.title)}, ${value(words(settings.title))}, ${value(settings.subtitle)}, ${value(settings.author)}, ${value(settings.publisher)})`)
-  const mainStart = sections.findIndex(({ kind }) => STORY.includes(kind))
-  const mainEnd = sections.findLastIndex(({ kind }) => STORY.includes(kind))
-  let contentsDue = settings['contents-page'] && sections.some(({ listed }) => listed)
-  const contentsTitle = settings['contents-title'] || wordsFor(settings.language).contents
+  const mainStart = sections.findIndex(({ kind }) => isStory(kind))
+  const mainEnd = sections.findLastIndex(({ kind }) => isStory(kind))
   const addContents = () => {
-    start('odd')
-    code.push(`#section("contents", name: ${value(contentsTitle)}, contents(${value(contentsTitle)}, ${value(words(contentsTitle))}, entries))`)
-    contentsDue = false
+    const title = contentsTitle(settings)
+    start(contentsAt! > mainEnd ? side : 'odd')
+    code.push(`#section("contents", name: ${value(title)}, contents(${value(title)}, ${value(words(title))}, entries))`)
+    titles.push({ id: 'contents', title, inside: false })
   }
 
   const parted = sections.some(({ kind }) => kind === 'part')
   sections.forEach((section, i) => {
     const { id, kind, number, label: ownLabel, title, before, blocks, listed } = section
-    const quiet = QUIET.includes(kind)
-    if (contentsDue && !quiet && (title.length || number !== undefined)) addContents()
+    const quiet = isQuiet(kind)
+    if (i === contentsAt) addContents()
     const to = i === mainStart || kind === 'part' ? 'odd' : kind === 'copyright' ? (i === 0 && settings['title-page'] ? 'even' : undefined) : quiet ? 'odd' : side
     for (const image of before) {
       const double = placementOf(image.c[0]) === 'double page'
       start(double || to === 'odd' ? 'even' : undefined)
-      code.push(`#${writer.picture(image.c[0], true)}`)
+      code.push(`#before(${value(id)}, ${writer.picture(image.c[0], true)})`)
     }
     start(to)
     if (i === mainStart) code.push('#set page(numbering: "1")', '#counter(page).update(1)')
@@ -307,20 +310,26 @@ function writeBook(book: Book) {
     const label = ownLabel ?? (number !== undefined && settings['chapter-number'] !== 'none' ? chapterNumber(number, settings['chapter-number'], settings.language) : null)
     const opening = quiet || !(title.length || label) ? 'none' : `(number: ${value(label)}, title: ${title.length ? writer.inlines(title) : 'none'}, words: ${value(words(plainText(title)))})`
     const story = kind === 'chapter' || kind === 'unnumbered'
+    const earlier = writer.plates.size
     const body = quiet ? `${kind === 'copyright' ? 'copyright-page' : 'quiet-page'}(${writer.nested(blocks, false)})` : kind === 'part' ? `aligned(center, {\n${writer.flow(blocks, { indent: false })}\n})` : writer.flow(blocks, { opening: story })
-    code.push(`#section(${value(id)}, name: ${value(name)}, level: ${parted && i > mainStart && i <= mainEnd && kind !== 'part' ? 2 : 1}, listed: ${listed}, opening: ${opening}, {\n${body}\n})`)
+    const plates = [...writer.plates].slice(earlier).map(([image, { own }]) => `${value(image)}: ${own}`)
+    const inside = parted && i > mainStart && i <= mainEnd && kind !== 'part'
+    if (listed && opening !== 'none') titles.push({ id, title: name, inside })
+    code.push(`#section(${value(id)}, name: ${value(name)}, level: ${inside ? 2 : 1}, listed: ${listed}, opening: ${opening}, plates: (${plates.join(', ') || ':'}), {\n${body}\n})`)
   })
+
+  if (contentsAt === sections.length) addContents()
 
   const compact = (n: number) => /I$/.test(settings['chapter-number']) ? roman(n) : String(n)
   const contents = (table: (PageInfo | null)[], starts: Map<string, number>) => sections
-    .filter(({ listed, title, number, kind }) => listed && (title.length || number !== undefined) && (settings['contents-extras'] || STORY.includes(kind)))
+    .filter(section => isOnContents(section, settings))
     .map(section => ({
       id: section.id, kind: section.kind,
       number: section.number !== undefined && section.title.length ? compact(section.number) : '',
       title: (!section.label && plainText(section.title).trim()) || sectionName(section, settings),
       page: table[(starts.get(section.id) ?? 0) - 1]?.number ?? '',
     }))
-  return { main: code.join('\n'), contents, plates: writer.plates }
+  return { main: code.join('\n'), contents, titles, plates: writer.plates }
 }
 
 /** Ids of everything in the text that's a possible target of a link. */

@@ -32,8 +32,8 @@ export function createPages(shape: PageShape, bottoms: string) {
   const results = new Map<string, number[]>()
   /** Images that go to the top of the next page, with the text flowing on before them. */
   const floating = new Set<string>()
-  /** Double-page images that wait for another paragraph, so that they start on a left-hand page. */
-  const moved = new Map<string, number>()
+  /** Images on whole pages that wait for a later paragraph, or for the end of the section, so that double-page ones start on a left-hand page. */
+  const moved = new Map<string, number | string>()
   const attempts = new Map<unknown, string[]>()
   /** Once the pages are level: where everything should be, and which changes belong to which page. */
   let expected: Map<string, number> | undefined
@@ -61,12 +61,13 @@ export function createPages(shape: PageShape, bottoms: string) {
     })
     const starts = ofKind('section')
     const sections = starts.map(({ data, page }, i) => {
-      const next = starts[i + 1]?.page ?? Infinity
-      return { id: data, start: page, end: Math.max(page, ...[...items.keys()].filter(other => other < next)) }
+      // The images before a title belong to it
+      const next = Math.min(...[starts[i + 1], ...ofKind('before').filter(before => before.data === starts[i + 1]?.data)].map(mark => mark?.page ?? Infinity))
+      return { id: data as string, start: page, end: Math.max(page, ...[...items.keys()].filter(other => other < next)), next }
     })
 
     if (expected) return checkLevel()
-    if (moveImages() || fixLastPages()) return
+    if (moveImages() || placePlates() || fixLastPages()) return
     levelPages()
 
     /**
@@ -93,7 +94,7 @@ export function createPages(shape: PageShape, bottoms: string) {
 
     /** Images that don't fit on their page leave a hole. The text after them can fill it. */
     function moveImages(): boolean {
-      const before = floating.size + moved.size + tuning.size
+      const before = floating.size + tuning.size
       for (const { start, end } of sections) {
         for (let page = start + 1; page <= end; page++) {
           const first = items.get(page)?.[0]
@@ -104,12 +105,31 @@ export function createPages(shape: PageShape, bottoms: string) {
           else floating.add(first.id as string)
         }
       }
-      for (const [id, [left, right]] of Map.groupBy(ofKind('plate'), ({ data }) => data as string)) {
-        if (!right || left!.page % 2 === 0 || moved.has(id)) continue
-        const next = paragraphs.find(({ start }) => start > right.page)
-        if (next && sections.some(({ start, end }) => left!.page > start && next.start <= end)) moved.set(id, next.id)
+      return floating.size + tuning.size > before
+    }
+
+    /** The halves of a double-page image have to face each other. */
+    function placePlates(): boolean {
+      const plates = [...Map.groupBy(ofKind('plate'), ({ data }) => data as string)].map(([id, halves]) => ({ id, page: halves[0]!.page, double: halves.length > 1 }))
+      const ofSection = sections.map(section => ({ ...section, plates: plates.filter(({ page }) => page >= section.start && page < section.next) }))
+      let changed = false
+      // Without any text to carry on, the template can leave a page empty to start on the left. It keeps them in order.
+      for (const { id, end, plates } of ofSection) {
+        const last = plates.filter(({ page }) => page > end)
+        if (!last.some(({ double }) => double)) continue
+        for (const plate of last) moved.set(plate.id, id)
+        changed = true
       }
-      return floating.size + moved.size + tuning.size > before
+      if (changed) return true // This can shift all the pages after it
+      // The others wait for the next page of text. That's always further on, so it ends.
+      for (const { id, end, plates } of ofSection) {
+        for (const { id: plate, page, double } of plates) {
+          if (!double || page % 2 === 0) continue
+          moved.set(plate, paragraphs.find(({ start }) => start > page + 1 && start <= end)?.id ?? id)
+          changed = true
+        }
+      }
+      return changed
     }
 
     /** If a chapter ends with a line or two on a page of its own, draws it in to save the page, or lets it out. */

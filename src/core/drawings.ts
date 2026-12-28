@@ -7,8 +7,8 @@ import type { Layout, Mark, Typst } from './typst.ts'
 /** Dots per inch of the images in the PDFs for print. It's as much as anyone can see on paper. */
 export const PRINT_DPI = 300
 
-/** An image as the author made it. `path` is where it is in their folder. */
-export interface Original { path: string, bytes: Uint8Array }
+/** An image as the author made it. `path` is where it is in their folder. `room` is the space it should fill, if it has to. */
+export interface Original { path: string, bytes: Uint8Array, room?: [width: number, height: number] }
 
 /** An image and the size it's drawn at, in points. If that's its own size, one with more pixels would be larger. */
 export interface Placed extends Original { size: [width: number, height: number], ownSize: boolean }
@@ -78,14 +78,11 @@ export function createDrawings(typst: Typst, images: Images, originals: Map<stri
 /** How many pixels it takes to fill this much paper. */
 export const dots = (size: Placed['size']) => size.map(side => Math.ceil(side / 72 * PRINT_DPI)) as Placed['size']
 
-/**
- * The images that don't have enough pixels for paper. One that's made for a page without bleed ends up a little below
- * 300. `room` is the space they should fill, if that isn't the size they're drawn at.
- */
-export function tooSmall(images: Placed[], room?: Placed['size']): string[] {
+/** The images that don't have enough pixels for paper. One that's made for a page without bleed ends up a little below 300. */
+export function tooSmall(images: Placed[]): string[] {
   const small = images.map(image => ({ ...image, dpi: Math.round(inspect(image.bytes).pixels[0] / image.size[0] * 72) })).filter(({ dpi }) => dpi < PRINT_DPI * 0.95)
   if (!small.length) return []
-  const list = small.map(({ path, size, ownSize, dpi }) => {
+  const list = small.map(({ path, size, room, ownSize, dpi }) => {
     const keepSize = ownSize ? `, with ${PRINT_DPI} DPI in the file or {width=${Number((size[0] / 72).toFixed(2))}in} in the text` : ''
     return `${path} (${dpi} DPI, should be ${dots(room ?? size).join(' × ')} pixels${keepSize})`
   })

@@ -18,6 +18,8 @@
   const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
   const images = $derived(SETTINGS.filter(({ group, key }) => group === 'Images' && (key !== 'image-captions' || studio.overview?.images.length)))
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
+  /** The files for print take about twice as long. */
+  const took = $derived(studio.took[studio.view] || 2 * studio.took.screens)
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
 
   function optionsFor({ key, type, options }: Setting): [string, string][] | undefined {
@@ -88,7 +90,15 @@
     {#each groups as [group, settings] (group)}
       <details class="group">
         <summary><h2>{group}</h2></summary>
-        <div>{@render fields(settings)}</div>
+        <div>
+          {#if group === 'For print' && studio.pdf && studio.view === 'screens'}
+            <p class="quiet">The pages are shown for screens now, without any of this. <button class="plain" onclick={() => {
+              view = 'pages'
+              studio.look('print')
+            }}>Show them for print</button></p>
+          {/if}
+          {@render fields(settings)}
+        </div>
       </details>
     {/each}
 
@@ -151,7 +161,7 @@
     <div class="busy" role="status">
       <span class="spinner"></span>{studio.status}
       <!-- As far as it should be by now, going by how long the last change took. It slows down if this one takes longer. -->
-      {#if studio.outdated && studio.took && !studio.saving}{#key studio.changes}<span class="progress" style:animation-duration="{3 * studio.took}ms"></span>{/key}{/if}
+      {#if studio.outdated && took && !studio.saving}{#key `${studio.view} ${studio.changes}`}<span class="progress" style:animation-duration="{3 * took}ms"></span>{/key}{/if}
     </div>
   {/if}
 
@@ -242,6 +252,10 @@
 
   .group > div {
     padding: 0.3em 0 0.8em;
+  }
+
+  .group p {
+    margin-bottom: 1.1em;
   }
 
   .extra {

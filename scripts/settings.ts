@@ -1,7 +1,15 @@
 // Writes SETTINGS.md (npm run settings) from the table in settings.ts. A test checks that it's up to date.
 import { writeFileSync } from 'node:fs'
 import { FAMILIES } from '../src/core/fonts.ts'
-import { KINDS, LOOKS, PLACEMENTS, SETTINGS, type Setting } from '../src/core/settings.ts'
+import { KINDS, LOOKS, SETTINGS, type Placement, type Setting } from '../src/core/settings.ts'
+
+const PLACES: Record<Placement, string> = {
+  'in the text': 'where it is in the text',
+  'text area': 'on a page of its own, inside the margins, with the header and the page number',
+  'full page': 'on a page of its own, to the edges of the paper',
+  'double page': 'across two pages, to the edges of the paper',
+  'leave out': 'nowhere',
+}
 
 const code = (value: unknown) => `\`${value}\``
 const cell = (text: string) => text.replaceAll('|', '\\|')
@@ -35,6 +43,7 @@ page-size: A5
 # With it, only the files in the list are in the book.
 chapters:
   - dedication.md
+  - contents page
   - a-scandal-in-bohemia.md
   - file: the-red-headed-league.md
     title: The Red-Headed League
@@ -55,9 +64,15 @@ ${Object.entries(KINDS).map(([kind, label]) => `- ${code(kind)}: ${label.toLower
 
 Without a \`kind\`, the name of the file or its title decides. \`dedication.md\` is a dedication, \`part-one.md\` a part title and \`about-the-author.md\` back matter.
 
+\`contents page\` is where the contents page goes. If it isn't in the list, that's after the copyright, the dedication and the epigraph. An e-book always has it before the start of the story, as Amazon asks for that.
+
 ## Images
 
-Under \`images\`, each image can be ${PLACEMENTS.map(code).join(', ')}. Naming the file \`map-full-page.png\` or \`map-double-page.png\` does the same, and so does \`![](map.png){.full-page}\` in the text.
+Under \`images\`, each image can be:
+
+${Object.entries(PLACES).map(([placement, where]) => `- ${code(placement)}: ${where}`).join('\n')}
+
+You can also say so in the text, with \`![A map](map.png){.text-area}\`, \`{.full-page}\` or \`{.double-page}\`, or in the name of the file, such as \`map-full-page.png\`.
 
 ## Looks
 

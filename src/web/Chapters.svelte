@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import { CONTENTS_PAGE } from '../core/files.ts'
   import { KINDS, type ChapterEntry, type Kind } from '../core/settings.ts'
   import { studio, type ChapterRow } from './studio.svelte.ts'
   import Text from './Text.svelte'
@@ -23,7 +24,7 @@
   }
 
   async function move(from: number, to: number, focus = false) {
-    if (to < 0 || to >= studio.chapters.length || to === from) return
+    if (to < 0 || to >= studio.rows.length || to === from) return
     studio.arrange(entries => entries.splice(to, 0, ...entries.splice(from, 1)))
     if (!focus) return
     await tick()
@@ -44,7 +45,7 @@
       const box = scroller?.getBoundingClientRect()
       if (box) scroller!.scrollTop += y < box.top + 50 ? -9 : y > box.bottom - 50 ? 9 : 0
       const by = y - start + (scroller?.scrollTop ?? 0) - scrolled
-      drag = { from, by, height, to: Math.max(0, Math.min(studio.chapters.length - 1, from + Math.round(by / height))) }
+      drag = { from, by, height, to: Math.max(0, Math.min(studio.rows.length - 1, from + Math.round(by / height))) }
       frame = requestAnimationFrame(update)
     }
     const follow = (event: PointerEvent) => y = event.clientY
@@ -65,7 +66,7 @@
 </script>
 
 <ol bind:this={list} class={{ dragging: drag }}>
-  {#each studio.chapters as row, i (row.file)}
+  {#each studio.rows as row, i (row.file)}
     <li style:transform={shift(i)} class={{ held: drag?.from === i }}>
       <div class="row">
         <button class="grip" aria-label="Move {name(row)}. Drag it, or use the up and down arrow keys." onpointerdown={event => grab(event, i)} onkeydown={event => {
@@ -76,13 +77,16 @@
         <button class="name" aria-expanded={opened === row.file} onclick={() => opened = opened === row.file ? '' : row.file}>
           <span class="number">{row.number ?? ''}</span>
           <span class="title">{name(row)}</span>
-          <span class="note">{row.inside.length ? `${row.inside.length} chapters` : row.kind === 'chapter' ? '' : KINDS[row.kind]}</span>
+          <span class="note">{row.inside.length ? `${row.inside.length} chapters` : row.kind === 'chapter' ? '' : row.kind ? KINDS[row.kind] : 'Contents page'}</span>
         </button>
       </div>
       {#if opened === row.file}
         <div class="more">
-          <p class="quiet file">{row.file}</p>
-          {#if row.inside.length}
+          {#if row.kind}<p class="quiet file">{row.file}</p>{/if}
+          {#if !row.kind}
+            {#if row.before}<p class="quiet">It's inside {studio.rows[i + 1]!.file}, before {row.before}.</p>{/if}
+            <label>Title <Text value={row.title} enter={title => studio.set('contents-title', title.trim())} /></label>
+          {:else if row.inside.length}
             <p class="quiet">Has these chapters: {row.inside.join(', ')}. To change their order, move them in the file itself.</p>
           {:else}
             <label>Title <Text value={row.entry.title ?? row.title} enter={title => change(i, entry => title.trim() ? entry.title = title : delete entry.title)} /></label>
@@ -97,8 +101,8 @@
           {/if}
           <div class="buttons">
             <button disabled={i === 0} onclick={() => move(i, i - 1)}>Move up</button>
-            <button disabled={i === studio.chapters.length - 1} onclick={() => move(i, i + 1)}>Move down</button>
-            <button disabled={studio.chapters.length === 1} onclick={() => studio.arrange(entries => entries.splice(i, 1))}>Leave out</button>
+            <button disabled={i === studio.rows.length - 1} onclick={() => move(i, i + 1)}>Move down</button>
+            <button disabled={row.kind && studio.chapters.length === 1} onclick={() => studio.leaveOut(row.file)}>Leave out</button>
           </div>
         </div>
       {/if}
@@ -109,7 +113,7 @@
 {#if studio.leftOut.length}
   <p class="out">Left out of the book:</p>
   <ul>
-    {#each studio.leftOut as file (file)}<li>{file} <button class="plain" onclick={() => studio.putBack(file)}>Put back</button></li>{/each}
+    {#each studio.leftOut as file (file)}<li>{file === CONTENTS_PAGE ? 'The contents page' : file} <button class="plain" onclick={() => studio.putBack(file)}>Put back</button></li>{/each}
   </ul>
 {/if}
 {#if studio.open?.book.chapters}

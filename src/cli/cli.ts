@@ -3,7 +3,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
-import { fileName, isText, isUseful, type Source } from '../core/files.ts'
+import { CONTENTS_PAGE, fileName, isIgnored, isText, isUseful, orderChapters, type Source } from '../core/files.ts'
 import { createConverter } from '../core/index.ts'
 import { findBookFile, readBookFile, writeBookFile, type BookFile } from '../core/settings.ts'
 import { host } from './host.ts'
@@ -101,8 +101,11 @@ async function run() {
     const path = join(positionals[0]!, 'book.yaml')
     if (found) throw new Error(`${path} already exists.`)
     const { title, author, language, look } = book.settings
-    const files = [...new Set((await import('../core/read.ts')).chapterFiles(source.files).chapters.map(({ file }) => file))]
-    await writeFile(path, writeBookFile({ settings: { title, author: author || 'Your name', language, look, 'page-size': book.settings['page-size'] }, chapters: files.map(file => ({ file })) }))
+    const chapters = orderChapters([...source.files.keys()].filter(path => !isIgnored(path))).exact
+    const [before, after] = book.contents === undefined ? [] : [-1, 0].map(by => book.sections[book.contents! + by]?.file)
+    // It can't be in the list if it's in the middle of a file
+    if (before !== after) chapters.splice(chapters.findIndex(({ file }) => file === after), 0, { file: CONTENTS_PAGE })
+    await writeFile(path, writeBookFile({ settings: { title, author: author || 'Your name', language, look, 'page-size': book.settings['page-size'] }, chapters }))
     console.log(`Wrote ${path}`)
     return
   }

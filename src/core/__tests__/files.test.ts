@@ -43,6 +43,16 @@ suite('Chapter order', () => {
     assert.deepEqual(missing, ['gone.md'])
   })
 
+  test('book.yaml can say where the contents page goes', () => {
+    for (const name of ['contents page', 'Contents', 'table-of-contents', 'TOC']) {
+      const { chapters, contentsAt, exact, missing } = orderChapters(['1.md', '2.md'], [{ file: '1' }, { file: name }, { file: '2.md' }])
+      assert.deepEqual([chapters.length, contentsAt, exact, missing], [2, 1, [{ file: '1.md' }, { file: 'contents page' }, { file: '2.md' }], []], name)
+    }
+    // An author's own is a chapter like any other
+    const { exact, contentsAt } = orderChapters(['1.md', 'contents.md'], [{ file: 'contents' }, { file: '1' }])
+    assert.deepEqual([exact, contentsAt], [[{ file: 'contents.md' }, { file: '1.md' }], undefined])
+  })
+
   test('names say what a file is', () => {
     const kinds = { 'Dedication': 'dedication', '00-copyright': 'copyright', 'ThankYou': 'back', 'Part Two': 'part', 'epilogue': 'unnumbered', 'also-by-jane-smith': 'back', 'the-map-maker': undefined, 'introductions': undefined }
     for (const [name, kind] of Object.entries(kinds)) assert.equal(kindFromName(name), kind, name)

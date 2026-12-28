@@ -1,16 +1,18 @@
 // Runs Pandoc and Typst away from the page, so that it keeps responding while they work.
 import { decompress } from 'fzstd'
 import { everyNode, plainText } from '../core/ast.ts'
-import type { Files, Source } from '../core/files.ts'
+import { isAfterContents, type Files, type Source } from '../core/files.ts'
 import { createConverter } from '../core/index.ts'
-import { placementOf, type Book } from '../core/read.ts'
+import { contentsTitle, placementOf, type Book } from '../core/read.ts'
 import type { BookFile, Kind, Placement, Settings } from '../core/settings.ts'
 import { NO_DOWNLOAD } from './engines.ts'
 
 /** What the page shows of a book. */
 export interface Overview {
   settings: Settings
-  sections: { file?: string, kind: Kind, number?: number, title: string, listed: boolean }[]
+  sections: { file?: string, kind: Kind, number?: number, title: string, listed: boolean, /** Where nobody moved it, the contents page goes before the first of these. */ afterContents: boolean }[]
+  /** The title of the contents page, if there is one. */
+  contents?: string
   images: { path: string, placement: Placement }[]
   /** The author's own. */
   fonts: string[]
@@ -55,14 +57,18 @@ const converter = createConverter({
 let source: Source = { files: new Map(), name: '' }
 let book: Book | undefined
 
-function overview({ settings, sections, pictures, fonts, skipped, notes }: Book): Overview {
+function overview({ settings, sections, contents, pictures, fonts, skipped, notes }: Book): Overview {
   const placements = new Map<string, Placement>()
   for (const node of everyNode(sections.flatMap(({ before, blocks }) => [...before, ...blocks]))) {
     if (node.t === 'Image') placements.set(pictures.get(node.c[2][0])!.path, placementOf(node))
   }
   return {
     settings, skipped, notes,
-    sections: sections.map(({ file, kind, number, title, heading, listed }) => ({ file, kind, number, title: plainText(title) || (number === undefined ? heading : ''), listed })),
+    sections: sections.map(section => {
+      const { file, kind, number, title, heading, listed } = section
+      return { file, kind, number, title: plainText(title) || (number === undefined ? heading : ''), listed, afterContents: isAfterContents(section) }
+    }),
+    ...contents !== undefined && { contents: contentsTitle(settings) },
     images: [...placements].map(([path, placement]) => ({ path, placement })),
     fonts: fonts.map(({ family }) => family),
   }

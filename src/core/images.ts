@@ -73,15 +73,16 @@ export function createImages(load: (codec: Codec) => Promise<WebAssembly.Module>
   }
 
   return {
-    /** The most usual colour at the left edge, where the front of a book meets its spine, as an image of this many pixels. */
-    async leftEdge(bytes: Uint8Array, width: number, height: number): Promise<{ color: Drawing, dark: boolean } | undefined> {
+    /** The most usual colour at the left edge, where the front of a book meets its spine, as an image of this many pixels. `cut` is the part of its width that comes off first. */
+    async leftEdge(bytes: Uint8Array, width: number, height: number, cut = 0): Promise<{ color: Drawing, dark: boolean } | undefined> {
       const image = inspect(bytes)
       const pixels = canRead(image) ? await decode(bytes, image.type) : undefined
       if (!pixels) return undefined
       if (image.type !== 'jpeg') putOnWhite(pixels)
       const strip = Math.ceil(pixels.width / 50)
+      const start = Math.round(pixels.width * cut)
       const color = [0, 1, 2].map(channel => {
-        const values = Uint8Array.from({ length: strip * pixels.height }, (_, i) => pixels.data[(Math.floor(i / strip) * pixels.width + i % strip) * 4 + channel]!)
+        const values = Uint8Array.from({ length: strip * pixels.height }, (_, i) => pixels.data[(Math.floor(i / strip) * pixels.width + start + i % strip) * 4 + channel]!)
         return values.sort()[values.length >> 1]!
       })
       // Pixels rather than a shape, as a printer may treat those another way than the image next to it

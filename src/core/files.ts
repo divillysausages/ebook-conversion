@@ -93,6 +93,17 @@ const looksNumbered = (name: string) => /^((chapter|chap|ch|scene) )?\d+/.test(p
 
 export const isFront = (kind: Kind) => ['copyright', 'dedication', 'epigraph', 'front'].includes(kind)
 
+/** Pages without a title of their own. */
+export const isQuiet = (kind: Kind) => ['copyright', 'dedication', 'epigraph'].includes(kind)
+
+export const isStory = (kind: Kind) => ['chapter', 'unnumbered', 'part'].includes(kind)
+
+/** The line of the chapter list that isn't a file, but the place of the contents page. */
+export const CONTENTS_PAGE = 'contents page'
+
+/** If the chapter list doesn't say where the contents page goes, it's before the first of these. */
+export const isAfterContents = ({ kind, title, number }: { kind: Kind, title: { length: number }, number?: number }) => !isQuiet(kind) && (title.length > 0 || number !== undefined)
+
 /** The order to use when book.yaml doesn't give one. */
 export function defaultOrder(paths: string[]): Required<Pick<ChapterEntry, 'file' | 'kind'>>[] {
   const sorted = paths.filter(isText).filter(path => !isCoverPage(path)).sort(compareNames)
@@ -119,21 +130,39 @@ export function defaultOrder(paths: string[]): Required<Pick<ChapterEntry, 'file
 
 const isCoverPage = (path: string) => /^((front|book) )?cover( page)?$/.test(plainName(withoutExtension(baseName(path))))
 
+export interface Order {
+  chapters: (ChapterEntry & { kind: Kind })[]
+  /** How many chapters come before the contents page, if the list says where it goes. */
+  contentsAt?: number
+  /** The list as the author wrote it, but with the exact path of each file. Without one, it's the usual order. */
+  exact: ChapterEntry[]
+  leftOut: string[]
+  missing: string[]
+}
+
 /** Applies the chapter list from book.yaml, if there is one. It decides exactly what's in the book. */
-export function orderChapters(paths: string[], listed?: ChapterEntry[]): { chapters: (ChapterEntry & { kind: Kind })[], leftOut: string[], missing: string[] } {
+export function orderChapters(paths: string[], listed?: ChapterEntry[]): Order {
   const usual = defaultOrder(paths)
-  if (!listed?.length) return { chapters: usual, leftOut: [], missing: [] }
+  if (!listed?.length) return { chapters: usual, exact: usual.map(({ file }) => ({ file })), leftOut: [], missing: [] }
   const texts = paths.filter(isText)
   const kinds = new Map(usual.map(({ file, kind }) => [file, kind]))
-  const chapters: (ChapterEntry & { kind: Kind })[] = []
+  const chapters: Order['chapters'] = []
+  let contentsAt: number | undefined
+  const exact: ChapterEntry[] = []
   const missing: string[] = []
   for (const entry of listed) {
     const file = findFile(entry.file, '', texts) ?? texts.find(path => withoutExtension(path).toLowerCase() === entry.file.toLowerCase())
-    if (file) chapters.push({ ...entry, file, kind: entry.kind ?? kinds.get(file) ?? 'chapter' })
-    else missing.push(entry.file)
+    if (file) {
+      chapters.push({ ...entry, file, kind: entry.kind ?? kinds.get(file) ?? 'chapter' })
+      exact.push({ ...entry, file })
+    } else if (!/^((table of )?contents( page)?|toc)$/.test(plainName(entry.file))) missing.push(entry.file)
+    else if (contentsAt === undefined) {
+      contentsAt = chapters.length
+      exact.push({ file: CONTENTS_PAGE })
+    }
   }
   const used = new Set(chapters.map(({ file }) => file))
-  return { chapters, missing, leftOut: usual.map(({ file }) => file).filter(file => !used.has(file)) }
+  return { chapters, ...contentsAt !== undefined && { contentsAt }, exact, missing, leftOut: usual.map(({ file }) => file).filter(file => !used.has(file)) }
 }
 
 /**

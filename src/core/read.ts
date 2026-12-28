@@ -1,9 +1,10 @@
 // Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
 import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
-import { baseName, extension, findBackCover, findCover, findFile, folderOf, isFont, isFront, isIgnored, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
+import { baseName, extension, findBackCover, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
+import { inspect } from './images.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
-import { complete, SETTINGS, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings, languageCode } from './settings.ts'
+import { complete, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
 
 export interface Section {
@@ -28,7 +29,12 @@ export interface Section {
 
 export interface Picture { path: string, bytes: Uint8Array, width: number, height: number }
 
-export interface CoverImage { name: string, bytes: Uint8Array }
+export interface CoverImage {
+  name: string
+  bytes: Uint8Array
+  /** How much of it is for the printer to cut off, in points: at the left, at the right, and at both the top and the bottom. */
+  bleed: [left: number, right: number, ends: number]
+}
 
 /** A font that the author put in the folder. */
 export interface OwnFont extends FontDetails { files: Uint8Array[] }
@@ -36,6 +42,8 @@ export interface OwnFont extends FontDetails { files: Uint8Array[] }
 export interface Book {
   settings: Settings
   sections: Section[]
+  /** The contents page goes before this section, or after all of them. Missing if there isn't one. */
+  contents?: number
   /** By the simple name that the document tree uses. */
   pictures: Map<string, Picture>
   cover?: CoverImage
@@ -108,12 +116,12 @@ export function chapterFiles(files: Files, listed?: ChapterEntry[]) {
 
 export function assemble(source: Source, { settings: chosen, chapters: listed, images: placements = {} }: BookFile, parsed: Map<string, Parsed>): Omit<Book, 'blurb'> {
   const paths = [...source.files.keys()].filter(path => !isIgnored(path))
-  const { chapters, leftOut, missing } = orderChapters(paths, listed)
+  const { chapters, contentsAt, leftOut, missing } = orderChapters(paths, listed)
   const notes = missing.map(file => `${file} is in book.yaml's chapter list, but not in the folder.`)
   if (leftOut.length) notes.push(`Not in book.yaml's chapter list, so left out: ${leftOut.join(', ')}.`)
 
   // Details from a file with nothing but metadata, or from a Word document, stand in for book.yaml
-  const entries = chapters.map(entry => ({ ...entry, ...parsed.get(entry.file)! })).filter(({ document }) => document)
+  const entries = chapters.map((entry, place) => ({ ...entry, place, ...parsed.get(entry.file)! })).filter(({ document }) => document)
   const written = entries.filter(({ document }) => document.blocks.length)
   const only = written.length === 1 ? written[0] : undefined
   const found: Partial<Settings> = {}
@@ -140,7 +148,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   }
 
   const sections: Section[] = []
-  const origins: { file: string, contents?: boolean }[] = []
+  const origins: { file: string, place: number, contents?: boolean }[] = []
   const anchors = new Map<string, string>() // "file#id" to the id in the book
   for (const entry of written) {
     const media = new Map([...entry.media].map(([path, bytes]) => [`${entry.file}/${path.replace(/^media\//, '')}`, bytes]))
@@ -190,16 +198,19 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
         title: own === undefined && part.heading ? part.heading : heading ? [text(heading.trim())] : [],
         blocks: part.blocks, listed: true,
       })
-      origins.push({ file: entry.file, contents: entry.contents })
+      origins.push({ file: entry.file, place: entry.place, contents: entry.contents })
     })
   }
   settleKinds(sections)
   number(sections)
   sections.forEach((section, i) => {
     // The chapters of an excerpt from another book are often just numbers
-    section.listed = origins[i]!.contents ?? !(['copyright', 'dedication', 'epigraph'].includes(section.kind) || (section.kind === 'back' && isJustNumber(section)))
+    section.listed = origins[i]!.contents ?? !(isQuiet(section.kind) || (section.kind === 'back' && isJustNumber(section)))
   })
+  const next = sections[contentsAt === undefined ? sections.findIndex(isAfterContents) : origins.findIndex(({ place }) => place >= contentsAt)]
   if (!sections.some(({ kind }) => kind === 'copyright') && (settings.rights || settings.isbn)) sections.unshift(copyrightPage(settings))
+  const contents = !settings['contents-page'] || !sections.some(section => isOnContents(section, settings)) ? undefined : next ? sections.indexOf(next) : sections.length
+  if (contents !== undefined && contents > sections.findIndex(({ kind }) => isStory(kind))) notes.push('The contents page comes after the start of the story. In the e-book it stays before it, as Amazon asks for that.')
 
   sections.filter(({ id }) => id !== 'copyright').forEach((section, i) => {
     const { id } = section
@@ -233,12 +244,38 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     if (bytes && !image) skipped.push(`${path}, the ${name}: ${cantRead(bytes)}`)
     else if (!bytes && wanted && !/^none$/i.test(wanted)) skipped.push(`${wanted}, the ${name}: it isn't in the folder.`)
     settings[key] = image ? path! : ''
-    return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes }
+    return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: bleedIn(bytes, key === 'cover', settings) }
   }
   const cover = coverFrom('cover', findCover(paths, new Set([...pictures.values()].map(({ path }) => path))))
   const back = coverFrom('back-cover', findBackCover(paths))
-  return { settings, sections, pictures, fonts, skipped, notes, ...cover && { cover }, ...back && { back } }
+  return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back } }
 }
+
+/**
+ * An image that's made for print often has bleed of its own, which shows in its shape. It can also have none at the
+ * spine: the left of the front, and the right of the back.
+ */
+function bleedIn(bytes: Uint8Array, front: boolean, settings: Settings): CoverImage['bleed'] {
+  const { pixels, dpi } = inspect(bytes)
+  const [width, height] = pageSize(settings['page-size'])!
+  const chosen = toPoints(settings['cover-image-bleed'])
+  const choices = (chosen === undefined ? [0, toPoints(settings.bleed) || 9, 9, toPoints('3mm')!] : [chosen])
+    .flatMap((bleed): CoverImage['bleed'][] => [[bleed, bleed, bleed], front ? [0, bleed, bleed] : [bleed, 0, bleed]])
+    .map(bleed => {
+      const [left, right, ends] = bleed
+      const wide = width + left + right
+      // Square pages keep their shape with bleed around them, but the file may say how large the image should be
+      return { bleed, off: Math.round(Math.abs(pixels[0] / pixels[1] / (wide / (height + 2 * ends)) - 1) * 1e4), size: Math.abs(pixels[0] / dpi * 72 / wide - 1) < 0.005 ? 0 : 1 }
+    })
+    .sort((a, b) => a.off - b.off || a.size - b.size)
+  const [{ bleed, off }] = choices as [typeof choices[number]]
+  return chosen !== undefined || off <= 10 ? bleed : [0, 0, 0]
+}
+
+export const contentsTitle = (settings: Settings) => settings['contents-title'] || wordsFor(settings.language).contents
+
+/** Whether the contents page lists it. */
+export const isOnContents = ({ listed, title, number, kind }: Section, settings: Settings) => listed && (title.length > 0 || number !== undefined) && (settings['contents-extras'] || isStory(kind))
 
 function withId(node: Node, section: string): Node {
   const at = node.t === 'Header' ? 1 : 0
@@ -297,12 +334,13 @@ function details(meta: Document['meta']): Partial<Settings> {
 /** Where a use of an image goes. usePicture leaves this on the image as its class. */
 export const placementOf = (image: Node) => (image.c[0] as Attributes)[1][0]!.replace('-', ' ') as Placement
 
-/** The words to print under an image, if any. */
-export const captionOf = (image: Node, settings: Settings): Node[] => settings['image-captions'] || (image.c[0] as Attributes)[1].includes('captioned') ? image.c[1] : []
+/** The words to print under an image, if any. There's no room for them if it runs to the edges. */
+export const captionOf = (image: Node, settings: Settings): Node[] => ['in the text', 'text area'].includes(placementOf(image)) && (settings['image-captions'] || (image.c[0] as Attributes)[1].includes('captioned')) ? image.c[1] : []
 
 /** Images can be placed with a class in Markdown, or by naming the file. */
 function placementFrom(classes: string[], path: string): Placement {
   const name = plainName(withoutExtension(baseName(path)))
+  if (classes.includes('text-area') || /\btext ?area\b/.test(name)) return 'text area'
   if (classes.includes('full-page') || /\b(full|single) ?page\b/.test(name)) return 'full page'
   if (classes.includes('double-page') || /\b(double|two) ?page\b/.test(name)) return 'double page'
   return 'in the text'

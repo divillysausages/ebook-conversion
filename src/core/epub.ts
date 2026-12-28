@@ -1,12 +1,15 @@
 // Makes the EPUB with Pandoc, from one document that holds the whole book.
+import { strFromU8, strToU8, unzipSync } from 'fflate'
 import { attributes, div, isBreak, isEmptyLine, loneImage, plainText, rebuild, text, type Attributes, type Node } from './ast.ts'
+import { isStory } from './files.ts'
 import type { Pandoc } from './pandoc.ts'
-import { captionOf, placementOf, type Book, type Section } from './read.ts'
+import { captionOf, contentsTitle, placementOf, type Book, type Section } from './read.ts'
 import { toPoints, type Settings } from './settings.ts'
-import { chapterNumber, wordsFor } from './words.ts'
+import { chapterNumber } from './words.ts'
+import { replaceInZip } from './zip.ts'
 
 export async function makeEpub(pandoc: Pandoc, book: Book, now: Date): Promise<Uint8Array> {
-  const { settings, sections, pictures, cover } = book
+  const { settings, sections, contents, pictures, cover } = book
   // Chapters go one level below parts, if there are any
   const parts = sections.findIndex(({ kind }) => kind === 'part')
   const end = sections.findLastIndex(({ kind }) => kind === 'chapter' || kind === 'unnumbered')
@@ -39,18 +42,34 @@ export async function makeEpub(pandoc: Pandoc, book: Book, now: Date): Promise<U
     author: settings.author, lang: settings.language, publisher: settings.publisher, rights: settings.rights, date: settings.date, description: book.blurb.text,
     identifier: settings.isbn ? { scheme: 'ISBN-13', text: settings.isbn.replace(/[^\dX]/gi, '') } : `urn:uuid:${await uuid(`${settings.title}\n${settings.author}`)}`,
     'belongs-to-collection': settings.series, 'group-position': settings.series && settings['series-number'],
-    'toc-title': settings['contents-title'] || wordsFor(settings.language).contents,
+    'toc-title': contentsTitle(settings),
   }
   const { files: written } = pandoc.convert({
     from: 'json', to: 'epub3', 'output-file': 'book.epub', standalone: true, 'split-level': depth,
-    toc: settings['contents-page'], 'toc-depth': depth, 'reference-location': 'section', 'html-math-method': { method: 'mathml' },
+    toc: contents !== undefined, 'toc-depth': depth, 'reference-location': 'section', 'html-math-method': { method: 'mathml' },
     css: ['style.css'], 'epub-title-page': settings['title-page'], ...cover ? { 'epub-cover-image': cover.name } : {},
     metadata: Object.fromEntries(Object.entries(metadata).filter(([, value]) => value)),
   }, JSON.stringify({ 'pandoc-api-version': [1, 23, 1], meta: {}, blocks }), files, now)
   const epub = written.get('book.epub')
   if (!epub?.length) throw new Error('Pandoc made an empty EPUB.')
-  return epub
+  const story = sections.findIndex(({ kind }) => isStory(kind))
+  return contents === undefined ? epub : moveContents(epub, sections[Math.min(contents, story < 0 ? Infinity : story)])
 }
+
+/** Pandoc always puts the contents page right after the title page. This moves it to before a section, or to the end. */
+function moveContents(epub: Uint8Array, next: Section | undefined): Uint8Array {
+  const files = unzipSync(epub, { filter: ({ name }) => name === LIST || name.startsWith('EPUB/text/') })
+  const id = next?.before.length ? `${next.id}-image1` : next?.id
+  const file = Object.keys(files).find(path => path !== LIST && strFromU8(files[path]!).includes(`id="${id}"`))
+  const list = strFromU8(files[LIST]!)
+  const contents = /\n *<itemref idref="nav"[^>]*>/.exec(list)![0]
+  const before = file ? `\n    <itemref idref="${new RegExp(`<item id="([^"]+)" href="${file.slice(5)}"`).exec(list)![1]}"` : '\n  </spine>'
+  const moved = list.replace(contents, '').replace(before, contents + before)
+  return moved === list ? epub : replaceInZip(epub, LIST, strToU8(moved))
+}
+
+/** Where an EPUB says what's in it, and in what order. */
+const LIST = 'EPUB/content.opf'
 
 const TYPES: [RegExp, string][] = [
   [/^acknowledge?ments?\b/i, 'acknowledgments'], [/^foreword\b/i, 'foreword'], [/^preface\b/i, 'preface'], [/^introduction\b/i, 'introduction'],
@@ -75,10 +94,12 @@ function picture(node: Node, { settings }: Book): Node {
   const image = loneImage(node)
   if (!image) return node
   const [[, , pairs], alt, target] = image.c as [Attributes, Node[], [string, string]]
-  const placement = placementOf(image)
-  if (placement === 'full page' || placement === 'double page') return div('full-page', [{ t: 'Para', c: [{ t: 'Image', c: [attributes(), alt, target] }] }])
+  const apart = placementOf(image) !== 'in the text'
   const caption = captionOf(image, settings)
-  return div('picture', [{ t: 'Para', c: [{ t: 'Image', c: [attributes('', [], pairs), alt, target] }] }, ...caption.length ? [{ t: 'Para', c: [{ t: 'Emph', c: caption }] }] : []])
+  return div(!apart ? 'picture' : caption.length ? 'full-page captioned' : 'full-page', [
+    { t: 'Para', c: [{ t: 'Image', c: [attributes('', [], apart ? [] : pairs), alt, target] }] },
+    ...caption.length ? [{ t: 'Para', c: [{ t: 'Emph', c: caption }] }] : [],
+  ])
 }
 
 /** Not every e-reader can show ornaments, and the ones that can't print a box instead. */
@@ -116,6 +137,7 @@ blockquote { margin: 1em 1.5em; }
 .full-page { page-break-before: always; break-before: page; page-break-after: always; break-after: page; }
 img { max-width: 100%; }
 .full-page img { max-height: 98vh; }
+.full-page.captioned img { max-height: 85vh; }
 .page-break { page-break-after: always; break-after: page; }
 section.dedication, section.epigraph { margin-top: 25%; text-align: center; font-style: italic; }
 section.dedication p, section.epigraph p, section.copyright p { text-indent: 0; margin-bottom: 0.8em; }

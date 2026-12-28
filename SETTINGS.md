@@ -13,6 +13,7 @@ page-size: A5
 # With it, only the files in the list are in the book.
 chapters:
   - dedication.md
+  - contents page
   - a-scandal-in-bohemia.md
   - file: the-red-headed-league.md
     title: The Red-Headed League
@@ -40,9 +41,19 @@ Most settings are about the PDF. In an e-book, the reader's own app decides on t
 
 Without a `kind`, the name of the file or its title decides. `dedication.md` is a dedication, `part-one.md` a part title and `about-the-author.md` back matter.
 
+`contents page` is where the contents page goes. If it isn't in the list, that's after the copyright, the dedication and the epigraph. An e-book always has it before the start of the story, as Amazon asks for that.
+
 ## Images
 
-Under `images`, each image can be `in the text`, `full page`, `double page`, `leave out`. Naming the file `map-full-page.png` or `map-double-page.png` does the same, and so does `![](map.png){.full-page}` in the text.
+Under `images`, each image can be:
+
+- `in the text`: where it is in the text
+- `text area`: on a page of its own, inside the margins, with the header and the page number
+- `full page`: on a page of its own, to the edges of the paper
+- `double page`: across two pages, to the edges of the paper
+- `leave out`: nowhere
+
+You can also say so in the text, with `![A map](map.png){.text-area}`, `{.full-page}` or `{.double-page}`, or in the name of the file, such as `map-full-page.png`.
 
 ## Looks
 
@@ -178,7 +189,8 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 
 | Setting | What it does | Values | Standard |
 | --- | --- | --- | --- |
-| `image-captions` | Show captions. Prints each image's description under it. | `true` or `false` | `false` |
+| `image-captions` | Show captions. Prints each image's description under it. That's for images in the text or inside the margins, as there's no room for it under one that runs to the edges. | `true` or `false` | `false` |
+| `image-headers` | Headers and page numbers around images. For images that fill the space inside the margins. Pages with an image that runs to the edges never have them. | `true` or `false` | `true` |
 | `screen-dpi` | Sharpness in the PDF for screens, in DPI. Large images are made smaller, so that the file stays light. The PDF for print always has 300. | 72 to 300 | `150` |
 
 ## For print
@@ -189,4 +201,5 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `spine-width` | Width of the spine. "auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website. | A length, such as `0.5in` or `12mm` | `auto` |
 | `back-cover` | Image for the back cover. There's no need to set this if it's named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode. | The name of an image, or `none` |  |
 | `bleed` | Bleed. "auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it. | A length, such as `0.5in` or `12mm` | `auto` |
+| `cover-image-bleed` | Bleed in the cover images. How much to cut off at the edges of these images. "auto" goes by their shape: nothing, unless that's the shape of the page with bleed around it. Without any, their edges are mirrored into the bleed. | A length, such as `0.5in` or `12mm` | `auto` |
 | `crop-marks` | Crop marks. Amazon refuses files with them, but other printers may ask for them. | `true` or `false` | `false` |

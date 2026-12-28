@@ -105,25 +105,45 @@ export const TEMPLATE = String.raw`
   place(top + left, dx: left-edge, dy: slug - s.top * 1pt, block(width: page-width, height: page-height, body))
 }
 
+#let caption-under(caption) = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
+
+// As large as it can be inside the margins, with room for its caption.
+#let framed(path, alt, caption) = {
+  mark("frame", none)
+  set par.line(numbering: none) // A caption isn't part of the text
+  block(width: 100%, height: 100%, align(center + horizon, context {
+    let natural = natural(path)
+    let label = caption-under(caption)
+    let room = lines(s.lines) - if caption != none { measure(label, width: text-width).height + 0.6em.to-absolute() } else { 0pt }
+    let width = calc.min(text-width, room * (natural.width / natural.height))
+    draw(path, width, width * (natural.height / natural.width), alt: alt)
+    label
+  }))
+}
+
 #let half(path, side, alt) = block(width: page-width, height: page-height, clip: true,
   place(top + left, dx: if side == right { -page-width } else { 0pt }, filling(path, 2 * page-width, page-height, alt)))
 
-// The text carries on underneath, and the image takes the next page.
-#let plate(id, body) = place(top, float: true, clearance: 0pt, block(width: 100%, height: 100%, { mark("plate", id); whole-page(body) }))
-#let full-page(id, path, alt) = plate(id, filling(path, page-width, page-height, alt))
-#let double-page(id, path, alt, now: false) = if now or not moved.contains(id) { plate(id, half(path, left, alt)); plate(id, half(path, right, none)) }
+// The text carries on underneath, and the image takes the next page. Some wait for a later place in the text.
+#let plate(id, body) = place(top, float: true, clearance: 0pt, block(width: 100%, height: 100%, { mark("plate", id); body }))
+#let text-area(id, path, alt, caption) = if id not in moved { plate(id, framed(path, alt, caption)) }
+#let full-page(id, path, alt) = if id not in moved { plate(id, whole-page(filling(path, page-width, page-height, alt))) }
+#let double-page(id, path, alt, now: false) = if now or id not in moved { plate(id, whole-page(half(path, left, alt))); plate(id, whole-page(half(path, right, none))) }
 
-// Full pages of their own, before a chapter.
-#let own-page(id, body) = page(margin: (inside: spine-slug, outside: slug, y: slug), header: none, footer: none, { mark("plate", id); body })
-#let full-page-before(id, path, alt) = own-page(id, filling(path, page-width, page-height, alt))
-#let double-page-before(id, path, alt) = { own-page(id, half(path, left, alt)); own-page(id, half(path, right, none)) }
+// The same without any text to carry on: before a chapter, or after the end of its text.
+#let own-page(body) = page(margin: (inside: spine-slug, outside: slug, y: slug), header: none, footer: none, { mark("own-page", none); body })
+#let own-text-area(path, alt, caption) = page({ mark("own-page", none); framed(path, alt, caption) })
+#let own-full-page(path, alt) = own-page(filling(path, page-width, page-height, alt))
+#let own-double-page(path, alt) = { pagebreak(weak: true, to: "even"); own-page(half(path, left, alt)); own-page(half(path, right, none)) }
 
-#let cover(path, alt) = context {
+#let cover(path, alt, bleed) = context {
+  let (before, after, ends) = bleed.map(side => side * 1pt)
   let natural = natural(path)
-  let ratio = (natural.width / natural.height) / (page-width / page-height)
+  let width = page-width + before + after
+  let height = width * (natural.height / natural.width) - 2 * ends
   // A cover with another shape gets a page of that shape, rather than white bands or a piece cut off
-  let height = if calc.min(ratio, 1 / ratio) >= 0.96 { page-height } else { page-width * (natural.height / natural.width) }
-  page(width: page-width, height: height, margin: 0pt, header: none, footer: none, { mark("plate", "cover"); filling(path, page-width, height, alt) })
+  if calc.min(height / page-height, page-height / height) >= 0.96 { height = page-height }
+  page(width: page-width, height: height, margin: 0pt, header: none, footer: none, { mark("plate", "cover"); block(width: 100%, height: 100%, clip: true, place(top + left, dx: -before, dy: -ends, filling(path, width, height + 2 * ends, alt))) })
 }
 
 #let picture(id, path, width: auto, alt: none, caption: none) = context {
@@ -131,7 +151,7 @@ export const TEMPLATE = String.raw`
   // Without a width in the text, an image has the size that's set in its file, but with at least 150 dots per inch
   let own = natural.width * calc.min(150, natural.dpi) / 150
   let wanted = if width == auto { calc.min(text-width, own) } else if type(width) == ratio { width * text-width } else { calc.min(text-width, width) }
-  let label = if caption != none { block(above: 0.6em, width: 90%, { set par(justify: false); emph(text(0.9em, caption)) }) }
+  let label = caption-under(caption)
   let room = lines(tune.at(id, default: (:)).at("rows", default: s.lines * 2 / 3)) - measure(label, width: text-width).height
   let wanted = calc.min(wanted, room * (natural.width / natural.height))
   let body = align(center, { draw(path, wanted, wanted * (natural.height / natural.width), alt: alt, own-size: width == auto and wanted == own); label })
@@ -141,6 +161,9 @@ export const TEMPLATE = String.raw`
 }
 
 #let inline-picture(path, alt) = context box(baseline: 0.2em, as-high-as(calc.min(1em.to-absolute(), natural(path).height), path, alt: alt))
+
+// Images before the title of a chapter have pages of their own, and already belong to it.
+#let before(section, body) = { mark("before", section); body }
 
 // --- Openings ---
 
@@ -191,13 +214,15 @@ export const TEMPLATE = String.raw`
   block(width: 100%, height: whole-lines(height) + leading + extra * 1pt, below: 0pt, sticky: true, breakable: false, body)
 })
 
-#let section(id, name: "", level: 1, listed: true, opening: none, body) = {
+// The images in it that take whole pages come along as pages of their own, as some of them wait until after the text.
+#let section(id, name: "", level: 1, listed: true, opening: none, plates: (:), body) = {
   mark("section", id)
   if opening == none { [#metadata(none)#label(id)] } else {
     show heading: _ => opener(..opening, extra: tune.at(id, default: (:)).at("gap", default: 0))
     [#heading(level: level, outlined: false, bookmarked: listed and not s.print, name)#label(id)]
   }
   body
+  for (image, plate) in plates { if moved.at(image, default: none) == id { plate } }
 }
 
 // --- Text ---
@@ -469,10 +494,11 @@ export const TEMPLATE = String.raw`
   }
 }
 
-// The back, the spine and the front of the cover, in one piece that goes around the book.
+// The back, the spine and the front of the cover, in one piece that goes around the book. Images come with their own bleed.
 #let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author) = {
   let margin = calc.max(0.25in, 0.11 * width)
-  let half(x, path, start) = place(top + left, dx: x, block(width: width + bleed, height: 100%, clip: true, place(top + left, dx: start, dy: bleed, over-page(path, width, height))))
+  let half(x, (path, before, after, ends), start) = place(top + left, dx: x, block(width: width + bleed, height: 100%, clip: true,
+    place(top + left, dx: start - before * 1pt, dy: bleed - ends * 1pt, over-page(path, width + (before + after) * 1pt, height + 2 * ends * 1pt))))
   set text(fill: ink, hyphenate: false)
   if color != none { place(top + left, image(..files.at(color), width: 100%, height: 100%, fit: "stretch")) }
   if back != none { half(0pt, back, bleed) }
