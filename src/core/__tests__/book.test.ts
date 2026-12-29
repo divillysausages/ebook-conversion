@@ -197,6 +197,20 @@ suite('Markdown', () => {
     await check(await converter.epub(book, NOW))
   })
 
+  test('an empty line between scenes is a scene break, and anywhere else it\'s just space', async () => {
+    const book = await read({
+      '1.md': '# One\n\n\\ \n\nFirst.\n\n\\ \n\nSecond.\n\n&nbsp;\n\nThird.\n\n\\ \n\n***\n\n::: center\nA sign\n\n\\ \n\non a door\n:::\n\n\\ \n\nLast.\n\n\\ \n',
+      'afterword.md': '# Afterword\n\nThanks.\n\n\\ \n\nBye.',
+    }, 'scene-break: line')
+    const kinds = book.sections.map(({ blocks }) => blocks.map(({ t, c }) => t === 'Div' ? c[0][1][0] : t).join(' '))
+    assert.deepEqual(kinds, ['Para HorizontalRule Para HorizontalRule Para HorizontalRule center blank-line Para', 'Para blank-line Para'])
+    const epub = await check(await converter.epub(book, NOW))
+    assert.deepEqual(['ch001', 'ch002'].map(name => epub[`EPUB/text/${name}.xhtml`]!.match(/<hr/g)?.length), [3, undefined])
+    assert.match(epub['EPUB/text/ch001.xhtml']!, /A sign<\/p>\s*<div class="blank-line">/)
+    const { pages } = await readPdf((await converter.pdf(book, NOW)).pdf)
+    assert.equal(pages.reduce((sum, { strokes }) => sum + strokes.length, 0), 3)
+  })
+
   test('the description can have italics, which e-book libraries get without the stars', async () => {
     const book = await read({ '1.md': '# One\n\nText.' }, 'description: |-\n  1986. She said *"no"*.\n\n  He **left**.\n  - Twice')
     const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
