@@ -1,5 +1,5 @@
 // Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
-import { clean, dropStart, everyNode, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
+import { clean, dropStart, everyNode, isEmptyLine, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
 import { baseName, extension, findBackCover, findBarcode, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
@@ -204,6 +204,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     })
   }
   settleKinds(sections)
+  breakScenes(sections)
   number(sections)
   sections.forEach((section, i) => {
     // The chapters of an excerpt from another book are often just numbers
@@ -442,6 +443,17 @@ function settleKinds(sections: Section[]) {
     if (first >= 0 && i < first && section.kind === 'back') section.kind = 'front'
     if (epilogue >= 0 && i > epilogue && section.kind === 'chapter' && !/^chapter\b/i.test(section.heading)) section.kind = 'back'
   })
+}
+
+/**
+ * In Markdown, an empty line only shows if the author asks for it, with "\ " or "&nbsp;". Between the paragraphs of a
+ * chapter that's a break between scenes. Everywhere else it's just space, such as around centred text or in the acknowledgements.
+ */
+function breakScenes(sections: Section[]) {
+  for (const section of sections) {
+    if (!['chapter', 'unnumbered'].includes(section.kind) || extension(section.file!) === 'docx') continue
+    section.blocks = section.blocks.map((node, i, all) => isEmptyLine(node) && [all[i - 1], all[i + 1]].every(beside => beside && beside.t !== 'Div') ? { t: 'HorizontalRule' } : node)
+  }
 }
 
 function number(sections: Section[]) {
