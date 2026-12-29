@@ -28,7 +28,7 @@ const files = folder({
 const others: Partial<Settings> = {
   'title': 'Another Title', 'subtitle': 'A Subtitle', 'author': 'John Watson', 'cover': 'none', 'publisher': 'A House', 'rights': 'All rights reserved.', 'isbn': '978-3-16-148410-0', 'date': '2020-01-01', 'description': 'About *it*.',
   'series': 'A Series', 'series-number': '2', 'chapter-title-style': 'italic', 'chapter-title-size': '26.4pt', 'chapter-number-size': '17pt', 'scene-break': 'line', 'scene-break-size': '14pt', 'header-size': '7pt', 'header-from-top': '0.3in', 'footer-from-bottom': '0.4in', 'contents-title': 'Inside',
-  'screen-dpi': 72, 'spine-width': '10mm', 'back-cover': 'front.png', 'bleed': '3mm', 'cover-image-bleed': '9pt',
+  'screen-dpi': 72, 'spine-width': '10mm', 'back-cover': 'front.png', 'barcode': 'map.png', 'bleed': '3mm', 'cover-image-bleed': '9pt',
 }
 const otherFor = ({ key, type, options, default: usual }: Setting) => others[key] ?? (type === 'toggle' ? !usual : options?.map(([value]) => value).findLast(value => value && value !== usual))
 

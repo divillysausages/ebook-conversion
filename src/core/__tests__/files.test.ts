@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { suite, test } from 'node:test'
-import { defaultOrder, findBackCover, findCover, findFile, isIgnored, kindFromName, orderChapters, readImage, titleFromName } from '../files.ts'
+import { defaultOrder, findBackCover, findBarcode, findCover, findFile, isIgnored, kindFromName, orderChapters, readImage, titleFromName } from '../files.ts'
 import { png } from './png.ts'
 
 const names = (paths: string[]) => defaultOrder(paths).map(({ file }) => file)
@@ -110,6 +110,15 @@ suite('Images', () => {
       assert.equal(findCover([back, 'cover.jpg'], new Set()), 'cover.jpg')
     }
     assert.equal(findBackCover(['cover.jpg', 'back.png', 'back-to-the-cover.png']), undefined)
+  })
+
+  test('the barcode needs that name, and is never the front', () => {
+    for (const barcode of ['barcode.png', 'images/Bar Code.svg', 'isbn-barcode.jpg', 'barcode_9780306406157.png', 'cover/barcode.png']) {
+      assert.equal(findBarcode(['cover.jpg', barcode]), barcode)
+      assert.equal(findCover([barcode], new Set()), undefined)
+    }
+    assert.equal(findCover(['cover-barcode.png', 'front.jpg'], new Set()), 'front.jpg')
+    assert.equal(findBarcode(['cover.jpg', 'barcode-tattoo.png']), undefined)
   })
 
   test('are recognised by what\'s in them', () => {

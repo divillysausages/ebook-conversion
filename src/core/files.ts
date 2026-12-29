@@ -202,7 +202,7 @@ export function joinPath(folder: string, path: string): string | undefined {
 
 /** Any image is the cover if it's named that way. Otherwise it's an image that no chapter uses. */
 export function findCover(paths: string[], usedInChapters: Set<string>): string | undefined {
-  const images = paths.filter(isImage).sort((a, b) => a.split('/').length - b.split('/').length || compareNames(a, b))
+  const images = paths.filter(path => isImage(path) && !/\bbar ?code\b/.test(plainName(withoutExtension(baseName(path))))).sort((a, b) => a.split('/').length - b.split('/').length || compareNames(a, b))
   const named = (path: string) => plainName(withoutExtension(baseName(path)))
   return images.find(path => /^((front|book) )?cover$/.test(named(path)))
     ?? images.find(path => !usedInChapters.has(path) && /\bcover\b/.test(named(path)) && !/\bback\b/.test(named(path)))
@@ -211,6 +211,9 @@ export function findCover(paths: string[], usedInChapters: Set<string>): string 
 }
 
 export const findBackCover = (paths: string[]) => paths.filter(isImage).sort(compareNames).find(path => /^(back ?cover|cover back)$/.test(plainName(withoutExtension(baseName(path)))))
+
+/** It can have its number in its name, as in "barcode-9780306406157". */
+export const findBarcode = (paths: string[]) => paths.filter(isImage).sort(compareNames).find(path => /^((isbn|ean) )?bar ?code( isbn| ean)?( \d+)*$/.test(plainName(withoutExtension(baseName(path)))))
 
 /** "the-red-headed-league" becomes "The Red Headed League". A name with capitals is left alone. */
 export function titleFromName(name: string): string {

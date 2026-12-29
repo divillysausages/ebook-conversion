@@ -160,8 +160,10 @@
                 {#if over.margins}<path class="lines" d={over.lines} /><path class="margins" d={over.margins} />{/if}
                 {#if over.barcode}
                   <path class="folds" d={over.folds} />
-                  <rect class="barcode" {...over.barcode} />
-                  <text x={over.barcode.x + over.barcode.width / 2} y={over.barcode.y + over.barcode.height / 2}>Barcode</text>
+                  {#if !over.barcode.filled}
+                    <rect class="barcode" x={over.barcode.x} y={over.barcode.y} width={over.barcode.width} height={over.barcode.height} />
+                    <text x={over.barcode.x + over.barcode.width / 2} y={over.barcode.y + over.barcode.height / 2}>Barcode</text>
+                  {/if}
                 {/if}
               </svg>
             {/if}

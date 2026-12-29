@@ -200,6 +200,7 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `paper` | Paper. Decides how wide the spine is, along with the number of pages. | `cream`, `white`, `premium-color` (premium colour) | `cream` |
 | `spine-width` | Width of the spine. "auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website. | A length, such as `0.5in` or `12mm` | `auto` |
 | `back-cover` | Image for the back cover. There's no need to set this if it's named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode. | The name of an image, or `none` |  |
+| `barcode` | Image of the barcode. There's no need to set this if it's named barcode. It goes in the bottom right corner of the back cover, on white, as large as fits in 2 × 1.2in. Without one, that space is left for the printer. | The name of an image, or `none` |  |
 | `bleed` | Bleed. "auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it. | A length, such as `0.5in` or `12mm` | `auto` |
 | `cover-image-bleed` | Bleed in the cover images. How much to cut off at the edges of these images. "auto" goes by their shape: nothing, unless that's the shape of the page with bleed around it. Without any, their edges are mirrored into the bleed. | A length, such as `0.5in` or `12mm` | `auto` |
 | `crop-marks` | Crop marks. Amazon refuses files with them, but other printers may ask for them. | `true` or `false` | `false` |

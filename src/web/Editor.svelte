@@ -25,7 +25,7 @@
       const { summary } = FAMILIES.find(({ family }) => family === font) ?? {}
       return [font, `${font}: ${summary ?? 'your own font'}`]
     })]
-    if (key === 'back-cover') return [[studio.settings[key] ? 'none' : '', 'None: print the description'], ...[...studio.files?.keys() ?? []].filter(path => isImage(path) && !isIgnored(path)).map((path): [string, string] => [path, path])]
+    if (key === 'back-cover' || key === 'barcode') return [[studio.settings[key] ? 'none' : '', key === 'barcode' ? 'None: leave its space empty' : 'None: print the description'], ...[...studio.files?.keys() ?? []].filter(path => isImage(path) && !isIgnored(path)).map((path): [string, string] => [path, path])]
     return options
   }
 </script>

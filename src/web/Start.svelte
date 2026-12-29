@@ -64,7 +64,7 @@
   <section>
     <h2>Names that save you work</h2>
     <ul>
-      <li>An image called <code>cover.jpg</code> becomes the cover, and one called <code>back-cover.jpg</code> goes on the back of the cover for print.</li>
+      <li>An image called <code>cover.jpg</code> becomes the cover, and one called <code>back-cover.jpg</code> goes on the back of the cover for print. One called <code>barcode.png</code> goes in the corner there.</li>
       <li>Files called <code>copyright</code>, <code>dedication</code> or <code>epigraph</code> go before chapter one, and <code>epilogue</code>, <code>afterword</code> or <code>about-the-author</code> after the last chapter.</li>
       <li>In Word, give each chapter title the style <em>Heading 1</em>. Titles like "Chapter One" on a line of their own work too.</li>
       <li>In Markdown, <code>![A map](images/map.png)</code> puts an image in the text. You can make it fill a page here.</li>
