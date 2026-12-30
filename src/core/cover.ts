@@ -1,6 +1,7 @@
 // Makes the cover for print: the back, the spine and the front in one piece, which the printer puts around the book.
 import { createDrawings, dots, PRINT_DPI, tooSmall, type Original, type Placed } from './drawings.ts'
 import type { Images } from './images.ts'
+import { barsOf, readIsbn } from './isbn.ts'
 import { DAMAGED, describe, measurePage, missingCharacters, withMarks } from './pdf.ts'
 import type { Book, CoverImage } from './read.ts'
 import { pageSize, toPoints } from './settings.ts'
@@ -27,8 +28,8 @@ export interface CoverShape {
   cut: number
   /** At the left and the right of the spine. */
   folds: [number, number]
-  /** Where the printer puts it, unless the author already has. */
-  barcode: { x: number, y: number, width: number, height: number, filled: boolean }
+  /** Where the printer puts it, unless it's there already. Missing if the book won't have one. */
+  barcode?: { x: number, y: number, width: number, height: number, filled: boolean }
 }
 
 /** How thick a page is, in inches. These are Amazon's numbers. */
@@ -52,9 +53,12 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const folds: CoverShape['folds'] = [cut + width, cut + width + spine]
   const [wide, high] = [144, 86.4]
   const corner = { x: folds[0] - 18 - wide, y: sheet[1] - cut - 18 - high, width: wide, height: high }
+  const reserved = settings.barcode !== 'none'
+  const isbn = !barcode && settings.barcode === 'isbn' ? settings.isbn ? readIsbn(settings.isbn) : { problem: 'it\'s made from the ISBN, which isn\'t set' } : undefined
+  const generated = isbn && 'digits' in isbn ? isbn : undefined
   const about = {
     size: `${inches(sheet[0])} × ${inches(sheet[1])}in`, spine: length(spine),
-    shape: { width: sheet[0], height: sheet[1], cut, folds, barcode: { ...corner, filled: !!(front && barcode) } },
+    shape: { width: sheet[0], height: sheet[1], cut, folds, ...reserved && { barcode: { ...corner, filled: !!(front && (barcode || generated)) } } },
   }
   if (!front) return { ...about, skipped: [], notes: ['There\'s no cover for print, as it needs an image for the front. Put one called cover.jpg or cover.png in the book\'s folder.'] }
 
@@ -70,11 +74,12 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const text = back || !blurb.blocks.length ? null : createWriter({ pictures: new Map(), ids: new Set(), settings, dropCap: 0, smallCaps: 0 }).nested(blurb.blocks, false)
   const titled = pages >= FEWEST_PAGES
   const points = (length: number) => `${value(length)}pt`
+  const place = [corner.x - cut + bleed, corner.y - cut + bleed, wide, high]
   const main = [
     '#import "/template.typ": *',
     '#show: book',
     `#set page(width: ${points(sheet[0])}, height: ${points(sheet[1])}, margin: ${points(cut - bleed)}, header: none, footer: none, foreground: ${settings['crop-marks'] ? `crop-marks(${points(cut)}, folds: (${folds.map(points).join(', ')}))` : 'none'})`,
-    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)}, ${value(barcode ? [`/images/${barcode.name}`, corner.x - cut + bleed, corner.y - cut + bleed, wide, high] : null)})`,
+    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)}, ${value(reserved)}, ${value(barcode ? [`/images/${barcode.name}`, ...place] : null)}, ${value(generated ? [barsOf(generated.digits), [...generated.digits], `ISBN ${generated.text}`, ...place] : null)})`,
   ].join('\n')
   const data = `${describe(book, measurePage(settings, 0, false), now, true)}\n#let (pages, tune, probes, unclear, floating, moved, after) = ((), (:), (:), (), (), (:), (:))\n#if breaks.kind == "blank" { breaks.kind = "text" }`
   const typeset = () => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
@@ -92,7 +97,10 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
     else if (Math.abs(spine - estimate) > 4.5) notes.push(`The spine is set to ${about.spine}, but ${pages} pages should be about ${length(estimate)} thick.`)
     if (!fits('spine')) notes.push(`There's no title on the spine, as ${titled ? 'it\'s too narrow' : `Amazon only allows that from ${FEWEST_PAGES} pages`}.`)
     if (!back && !text) notes.push('The back of the cover is empty, as the book has no description.')
-    if (fits('blurb') === false) notes.push('The description is too long for the back of the cover, and runs into the space for the barcode.')
+    if (fits('blurb') === false) notes.push(`The description is too long for the back of the cover${reserved ? ', and runs into the space for the barcode' : ''}.`)
+    if (isbn && 'problem' in isbn) notes.push(`There's no barcode yet: ${isbn.problem}.`)
+    if (generated?.short) notes.push(`The barcode has the ISBN ${generated.text}, which is ${generated.short} in the 13 digits that shops use.`)
+    if (!reserved && text) notes.push('There\'s no barcode, so the description can use its space. If your printer adds one, choose to leave its space for the printer.')
     for (const [path, { bleed: [left, right, ends] }] of [[settings.cover, front], ...back ? [[settings['back-cover'], back] as const] : []] as const) {
       if (ends && settings['cover-image-bleed'] === 'auto') notes.push(`${path} has the shape of the page with ${length(ends)} of bleed ${left && right ? 'around it' : 'on three sides'}, so that's cut off. If it has no bleed, set "Bleed in the cover images" to 0.`)
     }

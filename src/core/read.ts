@@ -4,7 +4,7 @@ import { baseName, extension, findBackCover, findBarcode, findCover, findFile, f
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
-import { complete, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
+import { complete, isBarcodeChoice, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
 
 export interface Section {
@@ -49,7 +49,7 @@ export interface Book {
   cover?: CoverImage
   /** Only for the cover for print. */
   back?: CoverImage
-  /** Goes on the back of the cover for print. */
+  /** Goes on the back of the cover for print. If there's no image, `settings.barcode` says what to do. */
   barcode?: CoverImage
   /** The description, for the back of the cover for print. The details of the EPUB and the PDF only take plain text. */
   blurb: { blocks: Node[], text: string }
@@ -249,7 +249,11 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     settings[key] = image ? path! : ''
     return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: key === 'barcode' ? [0, 0, 0] : bleedIn(bytes, key === 'cover', settings) }
   }
-  const barcode = coverFrom('barcode', findBarcode(paths))
+  const ownBarcode = findBarcode(paths)
+  const choice = isBarcodeChoice(settings.barcode) ? settings.barcode.toLowerCase() : undefined
+  if (choice === 'isbn' && ownBarcode) notes.push(`${ownBarcode} isn't used, as the settings ask for a barcode made from the ISBN.`)
+  const barcode = choice ? undefined : coverFrom('barcode', ownBarcode)
+  if (choice) settings.barcode = choice
   const cover = coverFrom('cover', findCover(paths, new Set([...[...pictures.values()].map(({ path }) => path), settings.barcode])))
   const back = coverFrom('back-cover', findBackCover(paths))
   return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back }, ...barcode && { barcode } }

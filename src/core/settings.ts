@@ -231,8 +231,10 @@ export const SETTINGS: Setting[] = [
 
   { key: 'paper', group: 'For print', reach: 'print', label: 'Paper', type: 'choice', default: 'cream', options: [['cream', 'Cream'], ['white', 'White'], ['premium-color', 'Premium colour']], help: 'Decides how wide the spine is, along with the number of pages.' },
   { key: 'spine-width', group: 'For print', reach: 'print', label: 'Width of the spine', type: 'length', default: 'auto', help: '"auto" works it out from the paper and the number of pages. Many printers tell you the exact width on their website.' },
-  { key: 'back-cover', group: 'For print', reach: 'print', label: 'Image for the back cover', type: 'image', default: '', help: 'There\'s no need to set this if it\'s named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode.' },
-  { key: 'barcode', group: 'For print', reach: 'print', label: 'Image of the barcode', type: 'image', default: '', help: 'There\'s no need to set this if it\'s named barcode. It goes in the bottom right corner of the back cover, on white, as large as fits in 2 × 1.2in. Without one, that space is left for the printer.' },
+  { key: 'back-cover', group: 'For print', reach: 'print', label: 'Image for the back cover', type: 'image', default: '', help: 'There\'s no need to set this if it\'s named back-cover. Without an image, the description is printed there. Keep the bottom right corner free for the barcode, if there is one.' },
+  { key: 'barcode', group: 'For print', reach: 'print', label: 'Barcode', type: 'image', default: '', options: [
+    ['isbn', 'Make one from the ISBN'], ['none', 'No barcode, and no space for it'], ['printer', 'Leave its space for the printer'],
+  ], help: 'It goes in the bottom right corner of the back cover, on white, in a space of 2 × 1.2in. You can use your own image, which is found by itself if it\'s named barcode, or have one made from the ISBN of the printed book. Without either, that space is left for the printer. If you sell the book yourself, it may not need one, and then the description can use the space.' },
   { key: 'bleed', group: 'For print', reach: 'print', label: 'Bleed', type: 'length', default: 'auto', help: '"auto" adds 0.125in to the cover, and to the pages if any image runs to the edge. With a length, the pages always have it.' },
   { key: 'cover-image-bleed', group: 'For print', reach: 'local', label: 'Bleed in the cover images', type: 'length', default: 'auto', help: 'How much to cut off at the edges of these images. "auto" goes by their shape: nothing, unless that\'s the shape of the page with bleed around it. Without any, their edges are mirrored into the bleed.' },
   { key: 'crop-marks', group: 'For print', reach: 'print', label: 'Crop marks', type: 'toggle', default: false, help: 'Amazon refuses files with them, but other printers may ask for them.' },
@@ -270,6 +272,9 @@ export const LOOKS: Record<string, { summary: string, settings: Partial<Settings
     },
   },
 }
+
+/** What the barcode can be, other than an image. */
+export const isBarcodeChoice = (value: string) => byKey.get('barcode')!.options!.some(([choice]) => choice === value.toLowerCase())
 
 /** What an author has chosen: only what differs from the look, plus the chapter list and image placements. */
 export interface BookFile {
