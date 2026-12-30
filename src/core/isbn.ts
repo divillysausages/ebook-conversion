@@ -9,9 +9,12 @@ export interface Isbn {
   short?: string
 }
 
+/** Many authors write "ISBN" or "ISBN-13:" in front of the number. */
+export const withoutLabel = (written: string) => written.trim().replace(/^isbn(?:[- ]?1[03](?=[:\s]))?[:\s]*/i, '')
+
 /** Books have had 13 digits since 2007. Older ones have 10, which become 13 with 978 in front and another check digit. */
 export function readIsbn(written: string): Isbn | { problem: string } {
-  const text = written.trim().replace(/^isbn(?:[- ]?1[03](?=[:\s]))?[:\s]*/i, '').replace(/[\s\-\u2010-\u2015\u2212]+/g, '-').toUpperCase()
+  const text = withoutLabel(written).replace(/[\s\-\u2010-\u2015\u2212]+/g, '-').replace(/^-|-$/g, '').toUpperCase()
   const digits = text.replaceAll('-', '')
   const typo = { problem: `the ISBN ${text} has a typo: its last digit doesn't match the others` }
   if (/^97[89]\d{10}$/.test(digits)) return checkDigit(digits) === digits[12] ? { digits, text } : typo

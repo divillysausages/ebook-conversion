@@ -1,5 +1,5 @@
 // Every book setting, in one table. It checks book.yaml, builds the form on the web page and documents itself.
-import { parse, stringify, YAMLParseError } from 'yaml'
+import { isMap, isScalar, parseDocument, stringify, YAMLParseError } from 'yaml'
 import { isBookFile, type Files } from './files.ts'
 
 export type Kind = 'copyright' | 'dedication' | 'epigraph' | 'front' | 'part' | 'chapter' | 'unnumbered' | 'back'
@@ -274,7 +274,7 @@ export const LOOKS: Record<string, { summary: string, settings: Partial<Settings
 }
 
 /** What the barcode can be, other than an image. */
-export const isBarcodeChoice = (value: string) => byKey.get('barcode')!.options!.some(([choice]) => choice === value.toLowerCase())
+export const isBarcodeChoice = (value: string) => byKey.get('barcode')!.options!.some(([choice]) => choice === value)
 
 /** What an author has chosen: only what differs from the look, plus the chapter list and image placements. */
 export interface BookFile {
@@ -358,6 +358,10 @@ export function readValue(setting: Setting, value: unknown): string | number | b
     case 'running':
     case 'break':
       return value === false || value === '' ? 'none' : String(value)
+    case 'image': {
+      const text = String(value).trim()
+      return setting.options?.find(([option]) => option === text.toLowerCase())?.[0] ?? text
+    }
     default:
       return setting.key === 'language' ? languageCode(String(value)) : String(value).trim()
   }
@@ -367,8 +371,15 @@ export function readValue(setting: Setting, value: unknown): string | number | b
 export function readBookFile(text: string): { book: BookFile, problems: string[] } {
   const problems: string[] = []
   let raw: unknown
+  /** Numbers as they're written, for settings that are text. As a number, an ISBN would lose the 0 it can start with. */
+  const written = new Map<string, string>()
   try {
-    raw = parse(text)
+    const document = parseDocument(text)
+    if (document.errors[0]) throw document.errors[0]
+    raw = document.toJS()
+    for (const { key, value } of isMap(document.contents) ? document.contents.items : []) {
+      if (isScalar(key) && isScalar(value) && typeof value.value === 'number' && value.source) written.set(String(key.value), value.source)
+    }
   } catch (error) {
     if (error instanceof YAMLParseError) throw new Error(`book.yaml can't be read: ${error.message.split('\n')[0]!.replace(/:$/, '')}`)
     throw error
@@ -387,7 +398,7 @@ export function readBookFile(text: string): { book: BookFile, problems: string[]
         problems.push(`There's no setting called "${key}".${guess ? ` Did you mean "${guess}"?` : ''}`)
         continue
       }
-      const read = readValue(setting, value)
+      const read = readValue(setting, setting.type === 'text' ? written.get(key) ?? value : value)
       if (read === undefined) problems.push(`"${setting.key}" can't be ${JSON.stringify(value)}, so I ignored it.${hint(setting)}`)
       else Object.assign(book.settings, { [setting.key]: read })
     }

@@ -376,17 +376,23 @@ suite('The page', () => {
     await pagesReady()
     // An image that's added later takes its place
     const bars = [...drawPng(600, 400, x => [x % 8 < 4 ? 0 : 255])]
-    await page.evaluate(bytes => {
-      const dataTransfer = new DataTransfer()
-      dataTransfer.items.add(new File([new Uint8Array(bytes)], 'barcode.png'))
-      dispatchEvent(new DragEvent('drop', { dataTransfer }))
-    }, bars)
-    await page.waitForFunction(() => [...document.querySelectorAll('select')].some(({ value }) => value === 'barcode.png'))
-    await pagesReady()
+    const add = async (name: string) => {
+      await page.evaluate(([name, bytes]) => {
+        const dataTransfer = new DataTransfer()
+        dataTransfer.items.add(new File([new Uint8Array(bytes)], name))
+        dispatchEvent(new DragEvent('drop', { dataTransfer }))
+      }, [name, bars] as const)
+      await page.waitForFunction(name => [...document.querySelectorAll('select')].some(({ value }) => value === name), name)
+      await pagesReady()
+    }
+    await add('barcode.png')
     assert.equal(await guide.count(), 0)
     assert.equal(await choice.inputValue(), 'barcode.png')
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
     assert.notEqual(Buffer.compare((await save('Download Cover for print')).bytes, before.bytes), 0)
+    // So does a newer one, although the folder still has the other
+    await add('barcode-9791090636071.png')
+    assert.equal(await choice.inputValue(), 'barcode-9791090636071.png')
     await choice.selectOption('Leave its space for the printer')
     await guide.waitFor()
     await pagesReady()

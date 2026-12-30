@@ -3,6 +3,7 @@ import { clean, dropStart, everyNode, isEmptyLine, isPageBreak, loneImage, plain
 import { baseName, extension, findBackCover, findBarcode, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
+import { withoutLabel } from './isbn.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
 import { complete, isBarcodeChoice, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
@@ -250,10 +251,9 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: key === 'barcode' ? [0, 0, 0] : bleedIn(bytes, key === 'cover', settings) }
   }
   const ownBarcode = findBarcode(paths)
-  const choice = isBarcodeChoice(settings.barcode) ? settings.barcode.toLowerCase() : undefined
+  const choice = isBarcodeChoice(settings.barcode) ? settings.barcode : undefined
   if (choice === 'isbn' && ownBarcode) notes.push(`${ownBarcode} isn't used, as the settings ask for a barcode made from the ISBN.`)
   const barcode = choice ? undefined : coverFrom('barcode', ownBarcode)
-  if (choice) settings.barcode = choice
   const cover = coverFrom('cover', findCover(paths, new Set([...[...pictures.values()].map(({ path }) => path), settings.barcode])))
   const back = coverFrom('back-cover', findBackCover(paths))
   return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back }, ...barcode && { barcode } }
@@ -414,7 +414,7 @@ function splitChapters(blocks: Node[]): Part[] {
 function copyrightPage(settings: Settings): Section {
   const lines = [
     ...settings.rights ? [settings.rights] : [`© ${[/\d{4}/.exec(settings.date)?.[0], settings.author].filter(Boolean).join(' ')}`, wordsFor(settings.language).rights],
-    settings.publisher, settings.isbn && `ISBN ${settings.isbn}`,
+    settings.publisher, settings.isbn && `ISBN ${withoutLabel(settings.isbn)}`,
   ]
   return {
     id: 'copyright', kind: 'copyright', title: [text('Copyright')], heading: 'Copyright', before: [], listed: false,

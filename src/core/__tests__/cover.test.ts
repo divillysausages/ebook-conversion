@@ -164,9 +164,9 @@ suite('The cover for print', () => {
       assert.deepEqual([fills.length, shape.barcode?.filled], [0, false])
       assert.match(notes.join(), reason)
     }
-    const { lines, notes } = await make('barcode: isbn\nisbn: 0-306-40615-2', 38)
-    assert.match(lines[0]!.text, /978-0-306-40615-7/)
-    assert.match(notes.join(), /978-0-306-40615-7, which is 0-306-40615-2 in the 13 digits/)
+    const { lines, notes } = await make('barcode: isbn\nisbn: 0306406152', 38)
+    assert.match(lines[0]!.text, /9780306406157/)
+    assert.match(notes.join(), /9780306406157, which is 0306406152 in the 13 digits/)
   })
 
   test('lets the description use the space if there won\'t be a barcode', async () => {
