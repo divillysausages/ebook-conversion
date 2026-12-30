@@ -2,7 +2,7 @@
 import { strFromU8, strToU8, unzipSync } from 'fflate'
 import { attributes, div, isBreak, isEmptyLine, loneImage, plainText, rebuild, text, type Attributes, type Node } from './ast.ts'
 import { isStory } from './files.ts'
-import { readIsbn, withoutLabel } from './isbn.ts'
+import { readIsbn } from './isbn.ts'
 import type { Pandoc } from './pandoc.ts'
 import { captionOf, contentsTitle, placementOf, type Book, type Section } from './read.ts'
 import { toPoints, type Settings } from './settings.ts'
@@ -38,10 +38,11 @@ export async function makeEpub(pandoc: Pandoc, book: Book, now: Date): Promise<U
   files.set('style.css', new TextEncoder().encode(stylesheet(settings)))
   if (cover) files.set(cover.name, cover.bytes)
   const [title, subtitle] = [{ type: 'main', text: settings.title }, { type: 'subtitle', text: settings.subtitle }]
+  const isbn = readIsbn(settings.isbn)
   const metadata = {
     title: subtitle!.text ? [title, subtitle] : settings.title,
     author: settings.author, lang: settings.language, publisher: settings.publisher, rights: settings.rights, date: settings.date, description: book.blurb.text,
-    identifier: settings.isbn ? { scheme: 'ISBN-13', text: digitsOf(settings.isbn) } : `urn:uuid:${await uuid(`${settings.title}\n${settings.author}`)}`,
+    identifier: 'digits' in isbn ? { scheme: 'ISBN-13', text: isbn.digits } : `urn:uuid:${await uuid(`${settings.title}\n${settings.author}`)}`,
     'belongs-to-collection': settings.series, 'group-position': settings.series && settings['series-number'],
     'toc-title': contentsTitle(settings),
   }
@@ -55,12 +56,6 @@ export async function makeEpub(pandoc: Pandoc, book: Book, now: Date): Promise<U
   if (!epub?.length) throw new Error('Pandoc made an empty EPUB.')
   const story = sections.findIndex(({ kind }) => isStory(kind))
   return contents === undefined ? epub : moveContents(epub, sections[Math.min(contents, story < 0 ? Infinity : story)])
-}
-
-/** Shops look a book up by these 13. If it isn't an ISBN, what the author wrote is all there is. */
-function digitsOf(written: string): string {
-  const isbn = readIsbn(written)
-  return 'digits' in isbn ? isbn.digits : withoutLabel(written).replace(/[^\dX]/gi, '')
 }
 
 /** Pandoc always puts the contents page right after the title page. This moves it to before a section, or to the end. */

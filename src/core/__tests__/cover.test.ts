@@ -153,6 +153,10 @@ suite('The cover for print', () => {
     assert.ok((await make('barcode: ISBN\nisbn: 978-0-306-40615-7', 38, files)).fills.length > 1)
     const { notes } = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One'), ...files })), name: 'Book' }, { settings: { barcode: 'isbn' } })
     assert.match(notes.join(), /barcode\.png isn't used/)
+    // The exact file, even if its name would mean another one in a link
+    const other = drawPng(300, 200, () => [0])
+    const { barcode } = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One'), 'New 2/barcode.png': small, 'New%202/barcode.png': other })), name: 'Book' }, { settings: { barcode: 'New%202/barcode.png' } })
+    assert.equal(barcode!.bytes, other)
     // An ISBN alone changes nothing, as the printer may be the one to add the barcode
     const alone = await make('isbn: 978-0-306-40615-7', 38)
     assert.deepEqual([alone.fills.length, alone.shape.barcode?.filled], [0, false])

@@ -3,7 +3,7 @@ import { clean, dropStart, everyNode, isEmptyLine, isPageBreak, loneImage, plain
 import { baseName, extension, findBackCover, findBarcode, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
-import { withoutLabel } from './isbn.ts'
+import { readIsbn, withoutLabel } from './isbn.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
 import { complete, isBarcodeChoice, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
@@ -241,7 +241,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   /** The image that's set, or else the usual one. */
   const coverFrom = (key: 'cover' | 'back-cover' | 'barcode', usual: string | undefined): CoverImage | undefined => {
     const wanted = settings[key]
-    const path = /^none$/i.test(wanted) ? undefined : wanted ? findFile(wanted, '', source.files.keys()) : usual
+    const path = /^none$/i.test(wanted) ? undefined : wanted ? source.files.has(wanted) ? wanted : findFile(wanted, '', source.files.keys()) : usual
     const bytes = source.files.get(path ?? '')
     const image = bytes && readImage(bytes)
     const name = key.replace('-', ' ')
@@ -250,6 +250,8 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     settings[key] = image ? path! : ''
     return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: key === 'barcode' ? [0, 0, 0] : bleedIn(bytes, key === 'cover', settings) }
   }
+  const isbn = settings.isbn && readIsbn(settings.isbn)
+  if (isbn && 'problem' in isbn) notes.push(`The e-book doesn't say what its ISBN is: ${isbn.problem}.`)
   const ownBarcode = findBarcode(paths)
   const choice = isBarcodeChoice(settings.barcode) ? settings.barcode : undefined
   if (choice === 'isbn' && ownBarcode) notes.push(`${ownBarcode} isn't used, as the settings ask for a barcode made from the ISBN.`)

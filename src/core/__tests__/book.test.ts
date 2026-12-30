@@ -474,6 +474,13 @@ suite('The PDF', () => {
       assert.equal(words(book)[0]!.split('|').at(-1), `ISBN ${printed}`)
       const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
       assert.match(details!, /<dc:identifier[^>]*>(urn:isbn:)?9780306406157</)
+      assert.deepEqual(book.notes, [])
+    }
+    for (const [isbn, reason] of [['TBD', /isn't an ISBN/], ['978-0-306-40615-8', /has a typo/]] as const) {
+      const book = await read({ '1.md': '# One\n\nText.' }, `isbn: ${isbn}`)
+      const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
+      assert.match(details!, /<dc:identifier[^>]*>urn:uuid:/)
+      assert.match(book.notes.join(), reason)
     }
   })
 

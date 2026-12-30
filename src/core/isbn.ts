@@ -14,7 +14,8 @@ export const withoutLabel = (written: string) => written.trim().replace(/^isbn(?
 
 /** Books have had 13 digits since 2007. Older ones have 10, which become 13 with 978 in front and another check digit. */
 export function readIsbn(written: string): Isbn | { problem: string } {
-  const text = withoutLabel(written).replace(/[\s\-\u2010-\u2015\u2212]+/g, '-').replace(/^-|-$/g, '').toUpperCase()
+  // Which edition it's for often comes after it, as in "978-0-306-40615-7 (paperback)"
+  const text = withoutLabel(written).replace(/\([^()]*\)$/, '').replace(/[\s\-\u2010-\u2015\u2212]+/g, '-').replace(/^-|-$/g, '').toUpperCase()
   const digits = text.replaceAll('-', '')
   const typo = { problem: `the ISBN ${text} has a typo: its last digit doesn't match the others` }
   if (/^97[89]\d{10}$/.test(digits)) return checkDigit(digits) === digits[12] ? { digits, text } : typo
