@@ -16,6 +16,8 @@
 
   const groups = [...Map.groupBy(SETTINGS.filter(({ group, key }) => !['Look', 'Images', 'Book'].includes(group) && key !== 'cover'), ({ group }) => group)]
   const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
+  /** The same setting as the one under "Your book", for whoever has to fill it in to get a barcode. */
+  const isbn: Setting = { ...SETTINGS.find(({ key }) => key === 'isbn')!, label: 'ISBN for the barcode', help: 'It\'s also the ISBN in the e-book and on the copyright page.' }
   const images = $derived(SETTINGS.filter(({ group, key }) => group === 'Images' && (key !== 'image-captions' || studio.overview?.images.length)))
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
@@ -33,7 +35,14 @@
 </script>
 
 {#snippet list(settings: Setting[])}
-  {#if settings.length}<div class="fields">{#each settings as setting (setting.key)}<Field {setting} options={optionsFor(setting)} />{/each}</div>{/if}
+  {#if settings.length}
+    <div class="fields">
+      {#each settings as setting (setting.key)}
+        <Field {setting} options={optionsFor(setting)} />
+        {#if setting.key === 'barcode' && studio.settings.barcode === 'isbn'}<Field setting={isbn} />{/if}
+      {/each}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet fields(settings: Setting[])}
