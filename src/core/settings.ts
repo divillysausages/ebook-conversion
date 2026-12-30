@@ -153,7 +153,7 @@ export const SETTINGS: Setting[] = [
   { key: 'cover', group: 'Book', reach: 'local', label: 'Cover image', type: 'image', default: '', help: 'The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses.' },
   { key: 'publisher', group: 'Book', reach: 'local', label: 'Publisher', type: 'text', default: '', more: true, help: 'Shown at the foot of the title page.' },
   { key: 'rights', group: 'Book', reach: 'local', label: 'Copyright line', type: 'text', default: '', more: true, help: 'For example: © 2026 Jane Smith. Makes a copyright page if you don\'t have one.' },
-  { key: 'isbn', group: 'Book', reach: 'local', label: 'ISBN-13', type: 'text', default: '', more: true, help: 'The number that starts with 978 or 979. If your book also has an ISBN-10, that\'s the same number written the older way. You only need one of them, and both give the same barcode.' },
+  { key: 'isbn', group: 'Book', reach: 'local', label: 'ISBN-13', type: 'text', default: '', more: true, help: 'The one that starts with 978 or 979. An ISBN-10 is an older way to write the same number, so only use that if you don\'t have this one.' },
   { key: 'date', group: 'Book', reach: 'local', label: 'Publication date', type: 'text', default: '', more: true, help: 'A year, or a full date like 2026-12-27.' },
   { key: 'description', group: 'Book', reach: 'local', label: 'Description', type: 'long', default: '', more: true, help: 'The blurb. E-book libraries show it, and it goes on the back of the cover for print.' },
   { key: 'series', group: 'Book', reach: 'epub', label: 'Series', type: 'text', default: '', more: true },
