@@ -1,5 +1,5 @@
 // The page's state: the books it remembers, the one that's open, and what the converter makes of it.
-import { CONTENTS_PAGE, defaultOrder, fileName, isIgnored, isQuiet, isStory, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
+import { CONTENTS_PAGE, defaultOrder, fileName, findBarcode, isIgnored, isQuiet, isStory, isText, nameToTitle, orderChapters, withoutRoot, type Files } from '../core/files.ts'
 import type { CoverShape } from '../core/cover.ts'
 import type { Pdf } from '../core/pdf.ts'
 import { complete, findBookFile, SETTINGS, writeBookFile, type BookFile, type ChapterEntry, type Kind, type Placement, type Setting, type SettingKey, type Settings } from '../core/settings.ts'
@@ -251,6 +251,9 @@ class Studio {
 
     const saved = this.open!
     const before = $state.snapshot(saved.book)
+    // Whoever adds an image of the barcode wants that one, even if the folder has another
+    const barcode = addition && findBarcode([...files.keys()].filter(path => !isIgnored(path)))
+    if (barcode) saved.book.settings.barcode = barcode
     if (yaml) this.#useBookFile(yaml, before)
     else if (!addition && saved.book.chapters) this.#addNewChapters(chapters, saved)
     if (!addition) saved.files = chapters

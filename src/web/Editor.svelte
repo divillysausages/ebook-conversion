@@ -25,7 +25,9 @@
       const { summary } = FAMILIES.find(({ family }) => family === font) ?? {}
       return [font, `${font}: ${summary ?? 'your own font'}`]
     })]
-    if (key === 'back-cover' || key === 'barcode') return [[studio.settings[key] ? 'none' : '', key === 'barcode' ? 'None: leave its space empty' : 'None: print the description'], ...[...studio.files?.keys() ?? []].filter(path => isImage(path) && !isIgnored(path)).map((path): [string, string] => [path, path])]
+    // What it is without any choice comes first. It has to be written down if the folder has an image with that name.
+    const usual: [string, string][] = key === 'barcode' ? options!.toReversed().map(([value, label]) => [value === 'printer' && !studio.settings[key] ? '' : value, label]) : [[studio.settings[key] ? 'none' : '', 'None: print the description']]
+    if (key === 'back-cover' || key === 'barcode') return [...usual, ...[...studio.files?.keys() ?? []].filter(path => isImage(path) && !isIgnored(path)).map((path): [string, string] => [path, path])]
     return options
   }
 </script>

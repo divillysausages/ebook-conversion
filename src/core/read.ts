@@ -3,8 +3,9 @@ import { clean, dropStart, everyNode, isEmptyLine, isPageBreak, loneImage, plain
 import { baseName, extension, findBackCover, findBarcode, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
+import { readIsbn, withoutLabel } from './isbn.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
-import { complete, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
+import { complete, isBarcodeChoice, languageCode, pageSize, SETTINGS, toPoints, type BookFile, type ChapterEntry, type Kind, type Placement, type Settings } from './settings.ts'
 import { splitNumber, wordsFor } from './words.ts'
 
 export interface Section {
@@ -49,7 +50,7 @@ export interface Book {
   cover?: CoverImage
   /** Only for the cover for print. */
   back?: CoverImage
-  /** Goes on the back of the cover for print. */
+  /** Goes on the back of the cover for print. If there's no image, `settings.barcode` says what to do. */
   barcode?: CoverImage
   /** The description, for the back of the cover for print. The details of the EPUB and the PDF only take plain text. */
   blurb: { blocks: Node[], text: string }
@@ -240,7 +241,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   /** The image that's set, or else the usual one. */
   const coverFrom = (key: 'cover' | 'back-cover' | 'barcode', usual: string | undefined): CoverImage | undefined => {
     const wanted = settings[key]
-    const path = /^none$/i.test(wanted) ? undefined : wanted ? findFile(wanted, '', source.files.keys()) : usual
+    const path = /^none$/i.test(wanted) ? undefined : wanted ? source.files.has(wanted) ? wanted : findFile(wanted, '', source.files.keys()) : usual
     const bytes = source.files.get(path ?? '')
     const image = bytes && readImage(bytes)
     const name = key.replace('-', ' ')
@@ -249,7 +250,12 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     settings[key] = image ? path! : ''
     return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: key === 'barcode' ? [0, 0, 0] : bleedIn(bytes, key === 'cover', settings) }
   }
-  const barcode = coverFrom('barcode', findBarcode(paths))
+  const isbn = settings.isbn && readIsbn(settings.isbn)
+  if (isbn && 'problem' in isbn) notes.push(`The e-book doesn't say what its ISBN is: ${isbn.problem}.`)
+  const ownBarcode = findBarcode(paths)
+  const choice = isBarcodeChoice(settings.barcode) ? settings.barcode : undefined
+  if (choice === 'isbn' && ownBarcode) notes.push(`${ownBarcode} isn't used, as the settings ask for a barcode made from the ISBN.`)
+  const barcode = choice ? undefined : coverFrom('barcode', ownBarcode)
   const cover = coverFrom('cover', findCover(paths, new Set([...[...pictures.values()].map(({ path }) => path), settings.barcode])))
   const back = coverFrom('back-cover', findBackCover(paths))
   return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back }, ...barcode && { barcode } }
@@ -410,7 +416,7 @@ function splitChapters(blocks: Node[]): Part[] {
 function copyrightPage(settings: Settings): Section {
   const lines = [
     ...settings.rights ? [settings.rights] : [`© ${[/\d{4}/.exec(settings.date)?.[0], settings.author].filter(Boolean).join(' ')}`, wordsFor(settings.language).rights],
-    settings.publisher, settings.isbn && `ISBN ${settings.isbn}`,
+    settings.publisher, settings.isbn && `ISBN ${withoutLabel(settings.isbn)}`,
   ]
   return {
     id: 'copyright', kind: 'copyright', title: [text('Copyright')], heading: 'Copyright', before: [], listed: false,

@@ -468,6 +468,22 @@ suite('The PDF', () => {
     }
   })
 
+  test('has the same ISBN in the e-book and on the copyright page, however it\'s written', async () => {
+    for (const [isbn, printed] of [['"ISBN-13: 978-0-306-40615-7"', '978-0-306-40615-7'], ['0306406152', '0306406152'], ['978 0 306 40615 7', '978 0 306 40615 7']] as const) {
+      const book = await read({ '1.md': '# One\n\nText.' }, `isbn: ${isbn}`)
+      assert.equal(words(book)[0]!.split('|').at(-1), `ISBN ${printed}`)
+      const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
+      assert.match(details!, /<dc:identifier[^>]*>(urn:isbn:)?9780306406157</)
+      assert.deepEqual(book.notes, [])
+    }
+    for (const [isbn, reason] of [['TBD', /isn't an ISBN/], ['978-0-306-40615-8', /has a typo/]] as const) {
+      const book = await read({ '1.md': '# One\n\nText.' }, `isbn: ${isbn}`)
+      const { 'EPUB/content.opf': details } = await check(await converter.epub(book, NOW))
+      assert.match(details!, /<dc:identifier[^>]*>urn:uuid:/)
+      assert.match(book.notes.join(), reason)
+    }
+  })
+
   test('has the copyright text at the bottom of its page, or at the top', async () => {
     for (const [yaml, top] of [['', false], ['\ncopyright-position: top', true]] as const) {
       const { pages } = await readPdf((await converter.pdf(await read(chapters, `rights: © 2026 Jane\nisbn: 978-1-234-56789-7${yaml}`), NOW)).pdf)

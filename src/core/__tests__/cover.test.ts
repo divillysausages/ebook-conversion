@@ -7,6 +7,7 @@ import { makeCover } from '../cover.ts'
 import { builtIn, fontFiles } from '../fonts.ts'
 import { createImages } from '../images.ts'
 import { createConverter } from '../index.ts'
+import { barsOf } from '../isbn.ts'
 import { readBookFile } from '../settings.ts'
 import { loadTypst } from '../typst.ts'
 import { readPdf } from './pdf.ts'
@@ -90,7 +91,7 @@ suite('The cover for print', () => {
     // A tall one, a wide one, and one with far more pixels than paper can show
     for (const [yaml, width, height] of [['', 600, 500], ['', 900, 300], ['crop-marks: true', 4000, 2500]] as const) {
       const { images: drawn, shape, notes, height: sheet } = await make(yaml, 38, { 'cover.png': dark, 'back-cover.png': dark, 'barcode.png': bars(width, height) })
-      const { x, y, width: wide, height: high, filled } = shape.barcode
+      const { x, y, width: wide, height: high, filled } = shape.barcode!
       assert.ok(filled)
       const { left, right, top, bottom, dpi } = drawn.at(-1)!
       const [across, down] = [right - left, top - bottom]
@@ -105,21 +106,83 @@ suite('The cover for print', () => {
   test('takes any image as the barcode, or none, and says if it has too few pixels or is damaged', async () => {
     const small = drawPng(120, 100, x => [x % 4 < 2 ? 0 : 255])
     const chosen = await make('barcode: 978.png', 38, { 'cover.png': front, '978.png': small })
-    assert.ok(chosen.shape.barcode.filled)
+    assert.ok(chosen.shape.barcode?.filled)
     assert.match(chosen.notes.join(), /978\.png \(\d+ DPI, should be \d+ × \d+ pixels\)/)
-    const none = await make('barcode: none', 38, { 'cover.png': front, 'barcode.png': small })
-    assert.ok(!none.shape.barcode.filled)
+    const none = await make('barcode: printer', 38, { 'cover.png': front, 'barcode.png': small })
+    assert.equal(none.shape.barcode?.filled, false)
     assert.equal(none.images.length, (await make('', 38)).images.length)
     const drawing = await make('', 38, { 'cover.png': front, 'barcode.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100"><rect width="9" height="100"/></svg>') })
-    assert.ok(drawing.shape.barcode.filled)
+    assert.ok(drawing.shape.barcode?.filled)
     const damaged = small.slice()
     damaged.fill(0, 45, 70)
     const without = await make('', 38, { 'cover.png': front, 'barcode.png': damaged })
     assert.match(without.skipped.join(), /^barcode\.png, in the cover for print: it's damaged/)
-    assert.ok(!without.shape.barcode.filled)
+    assert.ok(!without.shape.barcode?.filled)
     // It's never the front, even if there's no other image
     const { cover, barcode } = await converter.read({ files: new Map([['1.md', strToU8('# One')], ['978.png', small]]), name: 'Book' }, { settings: { barcode: '978.png' } })
     assert.deepEqual([cover, barcode?.name], [undefined, 'barcode.png'])
+  })
+
+  test('can make the barcode from the ISBN, with sharp bars of the right size', async () => {
+    for (const yaml of ['', 'crop-marks: true', 'font: Spectral']) {
+      const { fills, lines, shape, notes, height, images: drawn, fonts } = await make(`barcode: isbn\nisbn: 978-0-306-40615-7\n${yaml}`, 38)
+      const { x, y, width: wide, height: high, filled } = shape.barcode!
+      assert.ok(filled)
+      assert.equal(drawn.length, (await make(yaml, 38)).images.length)
+      const [box, ...bars] = fills
+      const near = (a: number, b: number) => Math.abs(a - b) < 0.02
+      assert.ok(near(box!.left, x) && near(box!.right, x + wide) && near(height * 72 - box!.top, y) && near(box!.top - box!.bottom, high), JSON.stringify(box))
+      const unit = 0.012 * 72
+      const [first, last] = [bars[0]!, bars.at(-1)!]
+      assert.ok(near(last.right - first.left, 95 * unit))
+      assert.ok(first.left - x >= 11 * unit && x + wide - last.right >= 7 * unit, 'enough white next to it')
+      assert.deepEqual(bars.map(({ left, right }) => [Math.round((left - first.left) / unit), Math.round((right - left) / unit)]), barsOf('9780306406157').map(([start, width]) => [start, width]))
+      assert.ok(bars.every(({ left, right }) => [left - first.left, right - left].every(size => near(size, Math.round(size / unit) * unit))), 'whole units')
+      assert.deepEqual(lines.map(({ text }) => text.replaceAll(' ', '')), ['ISBN978-0-306-40615-7', '9780306406157'])
+      assert.ok(lines.every(line => line.y > box!.bottom && line.y < box!.top))
+      assert.ok([...fonts.values()].every(Boolean))
+      assert.doesNotMatch(notes.join(), /barcode/)
+    }
+  })
+
+  test('prefers an image over the ISBN, unless the author asks for that one', async () => {
+    const small = drawPng(600, 500, x => [x % 4 < 2 ? 0 : 255])
+    const files = { 'cover.png': front, 'barcode.png': small }
+    const image = await make('isbn: 978-0-306-40615-7', 38, files)
+    assert.deepEqual([image.fills.length, image.shape.barcode?.filled], [1, true])
+    assert.ok((await make('barcode: ISBN\nisbn: 978-0-306-40615-7', 38, files)).fills.length > 1)
+    const { notes } = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One'), ...files })), name: 'Book' }, { settings: { barcode: 'isbn' } })
+    assert.match(notes.join(), /barcode\.png isn't used/)
+    // The exact file, even if its name would mean another one in a link
+    const other = drawPng(300, 200, () => [0])
+    const { barcode } = await converter.read({ files: new Map(Object.entries({ '1.md': strToU8('# One'), 'New 2/barcode.png': small, 'New%202/barcode.png': other })), name: 'Book' }, { settings: { barcode: 'New%202/barcode.png' } })
+    assert.equal(barcode!.bytes, other)
+    // An ISBN alone changes nothing, as the printer may be the one to add the barcode
+    const alone = await make('isbn: 978-0-306-40615-7', 38)
+    assert.deepEqual([alone.fills.length, alone.shape.barcode?.filled], [0, false])
+  })
+
+  test('leaves the space for the barcode and says why, if there\'s something wrong with the ISBN', async () => {
+    for (const [isbn, reason] of [['', /which isn't set/], ['978-0-306-40615-8', /978-0-306-40615-8 has a typo/], ['12345', /"12345" isn't an ISBN/]] as const) {
+      const { fills, shape, notes } = await make(`barcode: isbn\nisbn: "${isbn}"`, 38)
+      assert.deepEqual([fills.length, shape.barcode?.filled], [0, false])
+      assert.match(notes.join(), reason)
+    }
+    const { lines, notes } = await make('barcode: isbn\nisbn: 0306406152', 38)
+    assert.match(lines[0]!.text, /9780306406157/)
+    assert.match(notes.join(), /9780306406157, which is 0306406152 in the 13 digits/)
+  })
+
+  test('lets the description use the space if there won\'t be a barcode', async () => {
+    const long = `description: ${'Nobody got off. '.repeat(100)}`
+    const [without, reserved] = await Promise.all([make(`barcode: none\n${long}`, 38), make(long, 38)])
+    assert.equal(without.shape.barcode, undefined)
+    assert.ok(without.lines[0]!.size > reserved.lines[0]!.size)
+    const lowest = Math.min(...without.lines.map(({ y }) => y))
+    assert.ok(lowest < 9 + 1.45 * 72 && lowest > 9 + 0.5 * 72, String(lowest))
+    assert.match(without.notes.join(), /description can use its space/)
+    const { notes } = await make(`barcode: none\ndescription: ${'Nobody got off. '.repeat(900)}`, 38)
+    assert.match(notes.join('\n'), /too long for the back of the cover\.$/m)
   })
 
   test('cuts off the bleed that an image already has, going by its shape, unless the author knows better', async () => {

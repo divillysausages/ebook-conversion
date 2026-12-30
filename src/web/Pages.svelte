@@ -158,12 +158,10 @@
               <svg viewBox="0 0 {sheet!.width} {sheet!.height}" aria-hidden="true">
                 {#if over.outside}<path class="outside" d={over.outside} />{/if}
                 {#if over.margins}<path class="lines" d={over.lines} /><path class="margins" d={over.margins} />{/if}
-                {#if over.barcode}
-                  <path class="folds" d={over.folds} />
-                  {#if !over.barcode.filled}
-                    <rect class="barcode" x={over.barcode.x} y={over.barcode.y} width={over.barcode.width} height={over.barcode.height} />
-                    <text x={over.barcode.x + over.barcode.width / 2} y={over.barcode.y + over.barcode.height / 2}>Barcode</text>
-                  {/if}
+                {#if over.folds}<path class="folds" d={over.folds} />{/if}
+                {#if over.barcode && !over.barcode.filled}
+                  <rect class="barcode" x={over.barcode.x} y={over.barcode.y} width={over.barcode.width} height={over.barcode.height} />
+                  <text x={over.barcode.x + over.barcode.width / 2} y={over.barcode.y + over.barcode.height / 2}>Barcode</text>
                 {/if}
               </svg>
             {/if}

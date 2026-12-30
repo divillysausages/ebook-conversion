@@ -17,6 +17,7 @@ const cell = (text: string) => text.replaceAll('|', '\\|')
 function values({ key, group, type, options, min, max }: Setting): string {
   if (type === 'toggle') return '`true` or `false`'
   if (type === 'font') return 'The name of a font'
+  if (type === 'image' && options) return `The name of an image, or ${options.map(([value, label]) => `${code(value)} (${label[0]!.toLowerCase()}${label.slice(1)})`).join(', ')}`
   if (type === 'image') return 'The name of an image, or `none`'
   if (type === 'length') return group === 'For print' ? 'A length, such as `0.5in` or `12mm`' : 'A length, such as `0.5in`, `12mm` or `1.5em`'
   if (type === 'size') return 'A size, such as `11pt`'

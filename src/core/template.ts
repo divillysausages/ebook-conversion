@@ -524,7 +524,7 @@ export const TEMPLATE = String.raw`
 }
 
 // The back, the spine and the front of the cover, in one piece that goes around the book. Images come with their own bleed.
-#let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author, barcode) = {
+#let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author, reserved, barcode, generated) = {
   let margin = calc.max(0.25in, 0.11 * width)
   let half(x, (path, before, after, ends), start) = place(top + left, dx: x, block(width: width + bleed, height: 100%, clip: true,
     place(top + left, dx: start - before * 1pt, dy: bleed - ends * 1pt, over-page(path, width + (before + after) * 1pt, height + 2 * ends * 1pt))))
@@ -535,7 +535,7 @@ export const TEMPLATE = String.raw`
 
   if blurb != none {
     // The barcode goes in the corner next to the spine. It takes up 2 × 1.2 inches, a quarter of an inch from the edges.
-    let room = height - margin - 1.7in
+    let room = height - margin - if reserved { 1.7in } else { margin }
     // Rather a shorter line somewhere than a last one with a single word
     let dressed(size) = { set text(size: size * 1pt, costs: (runt: 1000%)); set par(justify: false, leading: 0.45em, spacing: 1em); blurb }
     context {
@@ -554,6 +554,30 @@ export const TEMPLATE = String.raw`
       let factor = calc.min((wide * 1pt - 0.2in) / natural.width, (high * 1pt - 0.1in) / natural.height)
       draw(path, natural.width * factor, natural.height * factor)
     })))
+  }
+
+  if generated != none {
+    let (bars, digits, isbn, x, y, wide, high) = generated
+    // The narrowest bar. The barcode is 92% of the full size, which is usual for books and leaves room for the ISBN above it.
+    let unit = 0.012in
+    let (tall, longer) = (69 * unit, 5 * unit)
+    let put(x, y, body) = place(top + left, dx: x, dy: y, body)
+    let dressed(size, body) = text(size: size, fill: black, number-type: "lining", top-edge: "cap-height", bottom-edge: "baseline", body)
+    place(top + left, dx: x * 1pt, dy: y * 1pt, block(width: wide * 1pt, height: high * 1pt, fill: white, context {
+      // White belongs to it too: 11 units before the bars, which have the first digit, and 7 after them
+      let start = (wide * 1pt - 113 * unit) / 2 + 11 * unit
+      let line = dressed(7pt, isbn)
+      let line = dressed(7pt * calc.min(1, 113 * unit / measure(line).width), isbn)
+      let digit = calc.min(8pt, 8pt * (6.5 * unit / calc.max(..range(10).map(i => measure(dressed(8pt, str(i))).width))))
+      let (above, below) = (measure(line).height + 4pt, 1.5pt + measure(dressed(digit, "0")).height)
+      let from = (high * 1pt - above - tall - below) / 2
+      put(0pt, from, block(width: 100%, align(center, line)))
+      for (at, width, long) in bars { put(start + at * unit, from + above, rect(width: width * unit, height: tall + if long { longer } else { 0pt }, fill: black, stroke: none)) }
+      for (i, number) in digits.enumerate() {
+        let middle = if i == 0 { -7.5 } else { 7 * i - 0.5 + if i > 6 { 5 } else { 0 } }
+        put(start + (middle - 3.5) * unit, from + above + tall + 1.5pt, block(width: 7 * unit, align(center, dressed(digit, number))))
+      }
+    }))
   }
 
   if title != none {

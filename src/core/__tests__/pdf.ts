@@ -35,6 +35,8 @@ export async function readPdf(bytes: Uint8Array) {
     const images: Image[] = []
     /** Lines that are drawn, such as crop marks. */
     const strokes: Box[] = []
+    /** Shapes that are filled, such as the bars of a barcode. */
+    const fills: Box[] = []
     const { fnArray, argsArray } = await page.getOperatorList()
     let matrix: Matrix = [1, 0, 0, 1, 0, 0]
     const outer: Matrix[] = []
@@ -50,8 +52,9 @@ export async function readPdf(bytes: Uint8Array) {
       }
       if (operation === OPS.paintImageXObject) images.push({ ...boxOf(matrix), dpi: Math.round(values[1] / Math.hypot(matrix[0], matrix[1]) * 72) })
       if (operation === OPS.constructPath && values[0] === OPS.stroke) strokes.push(boxOf(matrix, Object.values(values[2])))
+      if (operation === OPS.constructPath && (values[0] === OPS.fill || values[0] === OPS.eoFill)) fills.push(boxOf(matrix, Object.values(values[2])))
     })
-    return { width: width! / 72, height: height! / 72, links: (await page.getAnnotations()).length, lines, images, strokes }
+    return { width: width! / 72, height: height! / 72, links: (await page.getAnnotations()).length, lines, images, strokes, fills }
   }))
   const outline = (await pdf.getOutline() ?? []).map(({ title }) => title)
   const labels = await pdf.getPageLabels()

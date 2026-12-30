@@ -33,6 +33,14 @@ images:
     assert.deepEqual(book.settings, { 'title': '1984', 'date': '2026-12-27', 'drop-caps': false, 'page-size': 'a5', 'font-size': '11pt', 'chapter-number': 'Chapter 1', 'chapter-space-above': 3, 'header-left-page': 'none', 'margin-inside': '0.75 in' })
   })
 
+  test('keeps numbers as they\'re written if they\'re text, and the case of the names of images', () => {
+    const { book, problems } = readBookFile('title: 007\nISBN: 0306406152\nseries-number: 1.0\nline-height: 1.50\nbarcode: ISBN\nback-cover: Images/Back.JPG')
+    assert.deepEqual(problems, [])
+    assert.deepEqual(book.settings, { 'title': '007', 'isbn': '0306406152', 'series-number': '1.0', 'line-height': 1.5, 'barcode': 'isbn', 'back-cover': 'Images/Back.JPG' })
+    assert.equal(readBookFile('barcode: Printer.png').book.settings.barcode, 'Printer.png')
+    assert.deepEqual(readBookFile(writeBookFile(book)).book, book)
+  })
+
   test('reports mistakes, and leaves those settings at their defaults', () => {
     const { book, problems } = readBookFile('tittle: Oops\nline-height: 20\npage-size: huge\njustify: maybe\nauthor: Jane\nchapters: one.md\nimages: { map.png: sideways }')
     assert.deepEqual(book.settings, { author: 'Jane' })
