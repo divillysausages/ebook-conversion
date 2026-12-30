@@ -88,7 +88,7 @@ To use another one, put its `.ttf` or `.otf` files in the book's folder, and use
 | `cover` | Cover image. The image to use as the cover, or "none". Leave it empty to use the one named cover, or the only image that no chapter uses. | The name of an image, or `none` |  |
 | `publisher` | Publisher. Shown at the foot of the title page. | Text |  |
 | `rights` | Copyright line. For example: © 2026 Jane Smith. Makes a copyright page if you don't have one. | Text |  |
-| `isbn` | ISBN. | Text |  |
+| `isbn` | ISBN-13. The one that starts with 978 or 979. An ISBN-10 is an older way to write the same number, so only use that if you don't have this one. | Text |  |
 | `date` | Publication date. A year, or a full date like 2026-12-27. | Text |  |
 | `description` | Description. The blurb. E-book libraries show it, and it goes on the back of the cover for print. | Text |  |
 | `series` | Series. | Text |  |

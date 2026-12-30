@@ -17,7 +17,8 @@
   const groups = [...Map.groupBy(SETTINGS.filter(({ group, key }) => !['Look', 'Images', 'Book'].includes(group) && key !== 'cover'), ({ group }) => group)]
   const about = SETTINGS.filter(({ group, key }) => group === 'Book' && key !== 'cover')
   /** The same setting as the one under "Your book", for whoever has to fill it in to get a barcode. */
-  const isbn: Setting = { ...SETTINGS.find(({ key }) => key === 'isbn')!, label: 'ISBN for the barcode', help: 'It\'s also the ISBN in the e-book and on the copyright page.' }
+  const number = SETTINGS.find(({ key }) => key === 'isbn')!
+  const isbn: Setting = { ...number, label: 'ISBN-13 for the barcode', help: `${number.help} It has to be the ISBN of the printed book. The e-book has it too, and so does the copyright page if you didn't write one yourself.` }
   const images = $derived(SETTINGS.filter(({ group, key }) => group === 'Images' && (key !== 'image-captions' || studio.overview?.images.length)))
   const fonts = $derived([...studio.overview?.fonts ?? [], ...FAMILIES.map(({ family }) => family)])
   $effect(() => window.scrollTo(0, 0)) // The start page may have been scrolled down
