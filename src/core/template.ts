@@ -524,7 +524,7 @@ export const TEMPLATE = String.raw`
 }
 
 // The back, the spine and the front of the cover, in one piece that goes around the book. Images come with their own bleed.
-#let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author) = {
+#let wrap(width, height, spine, bleed, color, ink, front, back, blurb, title, author, barcode) = {
   let margin = calc.max(0.25in, 0.11 * width)
   let half(x, (path, before, after, ends), start) = place(top + left, dx: x, block(width: width + bleed, height: 100%, clip: true,
     place(top + left, dx: start - before * 1pt, dy: bleed - ends * 1pt, over-page(path, width + (before + after) * 1pt, height + 2 * ends * 1pt))))
@@ -534,7 +534,7 @@ export const TEMPLATE = String.raw`
   half(bleed + width + spine, front, 0pt)
 
   if blurb != none {
-    // The printer puts a barcode in the corner next to the spine. It takes up 2 × 1.2 inches, a quarter of an inch from the edges.
+    // The barcode goes in the corner next to the spine. It takes up 2 × 1.2 inches, a quarter of an inch from the edges.
     let room = height - margin - 1.7in
     // Rather a shorter line somewhere than a last one with a single word
     let dressed(size) = { set text(size: size * 1pt, costs: (runt: 1000%)); set par(justify: false, leading: 0.45em, spacing: 1em); blurb }
@@ -544,6 +544,16 @@ export const TEMPLATE = String.raw`
       mark("blurb", fitting != none)
       place(top + left, dx: bleed + margin, dy: bleed + margin, block(width: width - 2 * margin, height: room, align(if fitting == none { top } else { horizon }, dressed(if fitting == none { 7 } else { fitting }))))
     }
+  }
+
+  if barcode != none {
+    let (path, x, y, wide, high) = barcode
+    // A scanner needs white around the bars, which not every image has. It also needs all of them in their own proportions.
+    place(top + left, dx: x * 1pt, dy: y * 1pt, block(width: wide * 1pt, height: high * 1pt, fill: white, align(center + horizon, context {
+      let natural = natural(path)
+      let factor = calc.min((wide * 1pt - 0.2in) / natural.width, (high * 1pt - 0.1in) / natural.height)
+      draw(path, natural.width * factor, natural.height * factor)
+    })))
   }
 
   if title != none {

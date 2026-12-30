@@ -164,8 +164,8 @@ class Studio {
 
   /** Details that were in the text itself, or came from the folder's name. */
   get found(): Partial<Settings> {
-    const { title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back } = this.overview?.settings ?? {}
-    return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back }).filter(([, value]) => value))
+    const { title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back, barcode } = this.overview?.settings ?? {}
+    return Object.fromEntries(Object.entries({ title, subtitle, author, language, publisher, rights, date, description, 'back-cover': back, barcode }).filter(([, value]) => value))
   }
 
   /** Whether the pages of a view have every change that shows in it, or that can move all of the text. */

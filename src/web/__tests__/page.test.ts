@@ -345,6 +345,33 @@ suite('The page', () => {
     assert.deepEqual([(await where())[0], await outside()], [spread!.replace(/\d+/g, page => String(Number(page) + 2)), [0, 0]])
   })
 
+  test('takes a barcode on its own, and shows it in its place on the back', async () => {
+    const guide = page.locator('.page rect.barcode')
+    await page.getByRole('radio', { name: 'For print', exact: true }).check()
+    await pagesReady()
+    await goTo().selectOption({ label: 'Cover' })
+    await guide.waitFor()
+    const choice = page.getByLabel('Image of the barcode', { exact: true })
+    assert.equal(await choice.inputValue(), '')
+    const before = await save('Download Cover for print')
+    const bars = [...drawPng(600, 400, x => [x % 8 < 4 ? 0 : 255])]
+    await page.evaluate(bytes => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File([new Uint8Array(bytes)], 'barcode.png'))
+      dispatchEvent(new DragEvent('drop', { dataTransfer }))
+    }, bars)
+    await guide.waitFor({ state: 'detached' })
+    await pagesReady()
+    assert.equal(await choice.inputValue(), 'barcode.png')
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+    assert.notEqual(Buffer.compare((await save('Download Cover for print')).bytes, before.bytes), 0)
+    await choice.selectOption('None: leave its space empty')
+    await guide.waitFor()
+    await pagesReady()
+    await page.getByRole('radio', { name: 'For screens', exact: true }).check()
+    await pagesReady()
+  })
+
   test('has the settings of the drop cap next to each other, and turns off what makes no difference', async () => {
     await page.getByText('Chapter openings', { exact: true }).click()
     const [height, font, words] = ['Drop cap height, in lines', 'Drop cap font', 'Opening words in small capitals'].map(label => page.getByLabel(label, { exact: true })) as [Locator, Locator, Locator]

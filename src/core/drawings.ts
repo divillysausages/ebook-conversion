@@ -7,8 +7,8 @@ import type { Layout, Mark, Typst } from './typst.ts'
 /** Dots per inch of the images in the PDFs for print. It's as much as anyone can see on paper. */
 export const PRINT_DPI = 300
 
-/** An image as the author made it. `path` is where it is in their folder. `room` is the space it should fill, if it has to. */
-export interface Original { path: string, bytes: Uint8Array, room?: [width: number, height: number] }
+/** An image as the author made it. `path` is where it is in their folder. `room` is the space it should fill, if it has to. An `exact` one is never made smaller, as that would blur it. */
+export interface Original { path: string, bytes: Uint8Array, room?: [width: number, height: number], exact?: boolean }
 
 /** An image and the size it's drawn at, in points. If that's its own size, one with more pixels would be larger. */
 export interface Placed extends Original { size: [width: number, height: number], ownSize: boolean }
@@ -60,8 +60,8 @@ export function createDrawings(typst: Typst, images: Images, originals: Map<stri
         if (path in sizes && width > (placed.get(path)?.size[0] ?? 0)) placed.set(path, { ...originals.get(path)!, size: [width, height], ownSize })
       }
       let changed = false
-      for (const [path, { bytes, size }] of placed) {
-        const drawing = await images.fit(bytes, ...size, dpi, print)
+      for (const [path, { bytes, size, exact }] of placed) {
+        const drawing = exact ? { bytes } : await images.fit(bytes, ...size, dpi, print)
         changed ||= drawings.get(path)?.bytes !== drawing.bytes
         drawings.set(path, drawing)
       }

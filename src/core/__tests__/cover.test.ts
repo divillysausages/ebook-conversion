@@ -84,6 +84,44 @@ suite('The cover for print', () => {
     assert.match(notes.join('\n'), /these have fewer: back-cover\.png \(100 DPI, should be 1500 × 2400 pixels\), cover\.png \(50 DPI, should be 1500 × 2400 pixels\)/)
   })
 
+  test('has the barcode in its place: whole, in its own proportions and with its own pixels', async () => {
+    const bars = (width: number, height: number) => drawPng(width, height, x => [x % 4 < 2 ? 0 : 255])
+    const dark = drawPng(1500, 2400, () => [20])
+    // A tall one, a wide one, and one with far more pixels than paper can show
+    for (const [yaml, width, height] of [['', 600, 500], ['', 900, 300], ['crop-marks: true', 4000, 2500]] as const) {
+      const { images: drawn, shape, notes, height: sheet } = await make(yaml, 38, { 'cover.png': dark, 'back-cover.png': dark, 'barcode.png': bars(width, height) })
+      const { x, y, width: wide, height: high, filled } = shape.barcode
+      assert.ok(filled)
+      const { left, right, top, bottom, dpi } = drawn.at(-1)!
+      const [across, down] = [right - left, top - bottom]
+      assert.ok(Math.abs(across / down - width / height) < 0.001, `${across} × ${down}`)
+      assert.ok(Math.abs(Math.max(across / (wide - 14.4), down / (high - 7.2)) - 1) < 0.001, `${across} × ${down}`)
+      assert.ok(Math.abs((left + right) / 2 - (x + wide / 2)) < 0.01 && Math.abs(sheet * 72 - (top + bottom) / 2 - (y + high / 2)) < 0.01, JSON.stringify(drawn.at(-1)))
+      assert.equal(dpi, Math.round(width / across * 72))
+      assert.doesNotMatch(notes.join(), /barcode/)
+    }
+  })
+
+  test('takes any image as the barcode, or none, and says if it has too few pixels or is damaged', async () => {
+    const small = drawPng(120, 100, x => [x % 4 < 2 ? 0 : 255])
+    const chosen = await make('barcode: 978.png', 38, { 'cover.png': front, '978.png': small })
+    assert.ok(chosen.shape.barcode.filled)
+    assert.match(chosen.notes.join(), /978\.png \(\d+ DPI, should be \d+ × \d+ pixels\)/)
+    const none = await make('barcode: none', 38, { 'cover.png': front, 'barcode.png': small })
+    assert.ok(!none.shape.barcode.filled)
+    assert.equal(none.images.length, (await make('', 38)).images.length)
+    const drawing = await make('', 38, { 'cover.png': front, 'barcode.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="100"><rect width="9" height="100"/></svg>') })
+    assert.ok(drawing.shape.barcode.filled)
+    const damaged = small.slice()
+    damaged.fill(0, 45, 70)
+    const without = await make('', 38, { 'cover.png': front, 'barcode.png': damaged })
+    assert.match(without.skipped.join(), /^barcode\.png, in the cover for print: it's damaged/)
+    assert.ok(!without.shape.barcode.filled)
+    // It's never the front, even if there's no other image
+    const { cover, barcode } = await converter.read({ files: new Map([['1.md', strToU8('# One')], ['978.png', small]]), name: 'Book' }, { settings: { barcode: '978.png' } })
+    assert.deepEqual([cover, barcode?.name], [undefined, 'barcode.png'])
+  })
+
   test('cuts off the bleed that an image already has, going by its shape, unless the author knows better', async () => {
     const draw = (width: number, height: number, dpi?: number) => drawPng(width, height, () => [90], dpi ? resolution(dpi) : {})
     // How far each image should go past the page at the left, at the right, and at the top and bottom, in points

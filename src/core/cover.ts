@@ -27,8 +27,8 @@ export interface CoverShape {
   cut: number
   /** At the left and the right of the spine. */
   folds: [number, number]
-  /** Where the printer puts it. */
-  barcode: { x: number, y: number, width: number, height: number }
+  /** Where the printer puts it, unless the author already has. */
+  barcode: { x: number, y: number, width: number, height: number, filled: boolean }
 }
 
 /** How thick a page is, in inches. These are Amazon's numbers. */
@@ -42,7 +42,7 @@ const length = (points: number) => `${inches(points)}in (${(points / 72 * 25.4).
 
 /** `pages` is how many the PDF for print has. */
 export async function makeCover(typst: Typst, images: Images, book: Book, pages: number, now: Date): Promise<Cover> {
-  const { settings, cover: front, back, blurb } = book
+  const { settings, cover: front, back, barcode, blurb } = book
   const [width, height] = pageSize(settings['page-size'])!
   const bleed = toPoints(settings.bleed) || 9
   const estimate = pages * THICKNESS[settings.paper]! * 72
@@ -50,10 +50,11 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
   const cut = settings['crop-marks'] ? withMarks(bleed) : bleed
   const sheet = [2 * width + spine + 2 * cut, height + 2 * cut] as const
   const folds: CoverShape['folds'] = [cut + width, cut + width + spine]
-  const barcode = { width: 144, height: 86.4 }
+  const [wide, high] = [144, 86.4]
+  const corner = { x: folds[0] - 18 - wide, y: sheet[1] - cut - 18 - high, width: wide, height: high }
   const about = {
     size: `${inches(sheet[0])} × ${inches(sheet[1])}in`, spine: length(spine),
-    shape: { width: sheet[0], height: sheet[1], cut, folds, barcode: { ...barcode, x: folds[0] - 18 - barcode.width, y: sheet[1] - cut - 18 - barcode.height } },
+    shape: { width: sheet[0], height: sheet[1], cut, folds, barcode: { ...corner, filled: !!(front && barcode) } },
   }
   if (!front) return { ...about, skipped: [], notes: ['There\'s no cover for print, as it needs an image for the front. Put one called cover.jpg or cover.png in the book\'s folder.'] }
 
@@ -61,7 +62,8 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
     const [left, right, ends] = image.bleed
     return [`/images/${image.name}`, { path, bytes: image.bytes, room: [width + left + right, height + 2 * ends] }]
   }
-  const originals = new Map([original(front, settings.cover), ...back ? [original(back, settings['back-cover'])] : []])
+  const originals = new Map<string, Original>([original(front, settings.cover), ...back ? [original(back, settings['back-cover'])] : []])
+  if (barcode) originals.set(`/images/${barcode.name}`, { path: settings.barcode, bytes: barcode.bytes, exact: true })
   const drawings = createDrawings(typst, images, originals)
   const edge = await images.leftEdge(front.bytes, ...dots([sheet[0] - 2 * (cut - bleed), height + 2 * bleed]), front.bleed[0] / (width + front.bleed[0] + front.bleed[1]))
   if (edge) drawings.add('/images/color', edge.color)
@@ -72,7 +74,7 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
     '#import "/template.typ": *',
     '#show: book',
     `#set page(width: ${points(sheet[0])}, height: ${points(sheet[1])}, margin: ${points(cut - bleed)}, header: none, footer: none, foreground: ${settings['crop-marks'] ? `crop-marks(${points(cut)}, folds: (${folds.map(points).join(', ')}))` : 'none'})`,
-    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)})`,
+    `#wrap(${[width, height, spine, bleed].map(points).join(', ')}, ${value(edge ? '/images/color' : null)}, ${edge?.dark ? 'white' : 'black'}, ${value([`/images/${front.name}`, ...front.bleed])}, ${value(back ? [`/images/${back.name}`, ...back.bleed] : null)}, ${text ?? 'none'}, ${value(titled ? settings.title : null)}, ${value(settings.author)}, ${value(barcode ? [`/images/${barcode.name}`, corner.x - cut + bleed, corner.y - cut + bleed, wide, high] : null)})`,
   ].join('\n')
   const data = `${describe(book, measurePage(settings, 0, false), now, true)}\n#let (pages, tune, probes, unclear, floating, moved, after) = ((), (:), (:), (), (), (:), (:))\n#if breaks.kind == "blank" { breaks.kind = "text" }`
   const typeset = () => drawings.layout({ '/main.typ': main, '/template.typ': TEMPLATE, '/data.typ': data })
@@ -95,16 +97,17 @@ export async function makeCover(typst: Typst, images: Images, book: Book, pages:
       if (ends && settings['cover-image-bleed'] === 'auto') notes.push(`${path} has the shape of the page with ${length(ends)} of bleed ${left && right ? 'around it' : 'on three sides'}, so that's cut off. If it has no bleed, set "Bleed in the cover images" to 0.`)
     }
     for (const { path, size, room } of placed) {
-      const lost = Math.round((1 - room![0] * room![1] / (size[0] * size[1])) * 100)
+      if (!room) continue
+      const lost = Math.round((1 - room[0] * room[1] / (size[0] * size[1])) * 100)
       if (lost > 2) notes.push(`${path} has another shape than the page, so ${lost}% of it is cut off. It would fit at ${dots([width, height]).join(' × ')} pixels, or ${dots([width + 2 * bleed, height + 2 * bleed]).join(' × ')} with bleed.`)
     }
     return { pdf, ...about, skipped: [], notes: [...notes, ...tooSmall(placed)] }
   } catch (error) {
     const broken = error instanceof TypstError ? drawings.broken() : []
     if (!broken.length) throw error
-    const { cover: _, back: __, ...rest } = book
+    const { cover: _, back: __, barcode: ___, ...rest } = book
     const works = (image?: { name: string }) => image && !broken.includes(`/images/${image.name}`)
-    const made = await makeCover(typst, images, { ...rest, ...works(front) && { cover: front }, ...works(back) && { back } }, pages, now)
+    const made = await makeCover(typst, images, { ...rest, ...works(front) && { cover: front }, ...works(back) && { back }, ...works(barcode) && { barcode } }, pages, now)
     return { ...made, skipped: [...broken.map(path => `${originals.get(path)!.path}, in the cover for print: ${DAMAGED}`), ...made.skipped] }
   }
 }

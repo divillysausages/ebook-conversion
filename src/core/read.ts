@@ -1,6 +1,6 @@
 // Turns the files into a book: sections in order, each with a clean document tree, and the images they use.
 import { clean, dropStart, everyNode, isEmptyLine, isPageBreak, loneImage, plainText, rebuild, text, type Attributes, type Document, type Node } from './ast.ts'
-import { baseName, extension, findBackCover, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
+import { baseName, extension, findBackCover, findBarcode, findCover, findFile, folderOf, isAfterContents, isFont, isFront, isIgnored, isQuiet, isStory, isText, kindFromName, nameToTitle, orderChapters, plainName, readImage, titleFromName, withoutExtension, type Files, type Source } from './files.ts'
 import { builtIn, readFont, type FontDetails } from './fonts.ts'
 import { inspect } from './images.ts'
 import { PandocError, type Pandoc } from './pandoc.ts'
@@ -49,6 +49,8 @@ export interface Book {
   cover?: CoverImage
   /** Only for the cover for print. */
   back?: CoverImage
+  /** Goes on the back of the cover for print. */
+  barcode?: CoverImage
   /** The description, for the back of the cover for print. The details of the EPUB and the PDF only take plain text. */
   blurb: { blocks: Node[], text: string }
   fonts: OwnFont[]
@@ -236,7 +238,7 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
   })
 
   /** The image that's set, or else the usual one. */
-  const coverFrom = (key: 'cover' | 'back-cover', usual: string | undefined): CoverImage | undefined => {
+  const coverFrom = (key: 'cover' | 'back-cover' | 'barcode', usual: string | undefined): CoverImage | undefined => {
     const wanted = settings[key]
     const path = /^none$/i.test(wanted) ? undefined : wanted ? findFile(wanted, '', source.files.keys()) : usual
     const bytes = source.files.get(path ?? '')
@@ -245,11 +247,12 @@ export function assemble(source: Source, { settings: chosen, chapters: listed, i
     if (bytes && !image) skipped.push(`${path}, the ${name}: ${cantRead(bytes)}`)
     else if (!bytes && wanted && !/^none$/i.test(wanted)) skipped.push(`${wanted}, the ${name}: it isn't in the folder.`)
     settings[key] = image ? path! : ''
-    return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: bleedIn(bytes, key === 'cover', settings) }
+    return image && { name: `${key}.${image.type === 'jpeg' ? 'jpg' : image.type}`, bytes, bleed: key === 'barcode' ? [0, 0, 0] : bleedIn(bytes, key === 'cover', settings) }
   }
-  const cover = coverFrom('cover', findCover(paths, new Set([...pictures.values()].map(({ path }) => path))))
+  const barcode = coverFrom('barcode', findBarcode(paths))
+  const cover = coverFrom('cover', findCover(paths, new Set([...[...pictures.values()].map(({ path }) => path), settings.barcode])))
   const back = coverFrom('back-cover', findBackCover(paths))
-  return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back } }
+  return { settings, sections, pictures, fonts, skipped, notes, ...contents !== undefined && { contents }, ...cover && { cover }, ...back && { back }, ...barcode && { barcode } }
 }
 
 /**
